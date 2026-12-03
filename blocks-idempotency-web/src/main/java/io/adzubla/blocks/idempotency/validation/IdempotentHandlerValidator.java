@@ -65,7 +65,9 @@ public class IdempotentHandlerValidator implements SmartInitializingSingleton {
         int validatedCount = 0;
         for (HandlerMethod handlerMethod : handlerMapping.getHandlerMethods().values()) {
             Method method = handlerMethod.getMethod();
-            Idempotent annotation = method.getAnnotation(Idempotent.class);
+            // Same lookup as IdempotencyInterceptor, so an @Idempotent declared on an interface method
+            // (e.g. one generated from an OpenAPI spec) is validated as well as applied.
+            Idempotent annotation = handlerMethod.getMethodAnnotation(Idempotent.class);
             if (annotation == null) {
                 continue;
             }

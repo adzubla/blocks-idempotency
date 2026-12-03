@@ -9,6 +9,7 @@ import io.adzubla.blocks.idempotency.web.IdempotencyExceptionHandler;
 import io.adzubla.blocks.idempotency.web.IdempotencyFilter;
 import io.adzubla.blocks.idempotency.web.IdempotencyInterceptor;
 import jakarta.servlet.DispatcherType;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -17,6 +18,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.context.MessageSource;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.Ordered;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
@@ -29,7 +31,7 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
  * handler, including one whose store qualifier resolves to no bean at all),
  * the {@link IdempotencyFilter}, {@link IdempotencyInterceptor}, and the
  * default {@link IdempotencyExceptionHandler} that translates the
- * interceptor's thrown {@code IdempotencyException}s into responses (an
+ * interceptor's thrown {@code IdempotencyException}s into problem+json responses (an
  * application's own {@code @ControllerAdvice} can override any of them by
  * handling the same exception type).
  *
@@ -76,8 +78,8 @@ public class IdempotencyWebAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(IdempotencyExceptionHandler.class)
-    public IdempotencyExceptionHandler idempotencyExceptionHandler() {
-        return new IdempotencyExceptionHandler();
+    public IdempotencyExceptionHandler idempotencyExceptionHandler(ObjectProvider<MessageSource> messageSource) {
+        return new IdempotencyExceptionHandler(messageSource.getIfAvailable());
     }
 
     @Bean

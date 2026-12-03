@@ -85,6 +85,17 @@ class IdempotentHandlerValidatorTest {
     }
 
     @Test
+    void unknownStoreDeclaredOnAnInterfaceMethodFailsStartup() {
+        // The contract-first pattern: @Idempotent on a generated API interface, not on the controller.
+        runner.withUserConfiguration(InterfaceAnnotatedController.class).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure())
+                    .hasMessageContaining("InterfaceAnnotatedController")
+                    .hasMessageContaining("postgres");
+        });
+    }
+
+    @Test
     void validConfigurationStartsNormally() {
         runner.withUserConfiguration(ValidController.class).run(context -> assertThat(context).hasNotFailed());
     }
@@ -181,6 +192,20 @@ class IdempotentHandlerValidatorTest {
         @Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER, store = "postgres")
         @GetMapping("/bad-store")
         ResponseEntity<Void> handle() {
+            return ResponseEntity.ok().build();
+        }
+    }
+
+    interface AnnotatedApi {
+        @Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER, store = "postgres")
+        @PostMapping("/interface-bad-store")
+        ResponseEntity<Void> handle();
+    }
+
+    @RestController
+    static class InterfaceAnnotatedController implements AnnotatedApi {
+        @Override
+        public ResponseEntity<Void> handle() {
             return ResponseEntity.ok().build();
         }
     }

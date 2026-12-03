@@ -106,3 +106,6 @@ We decided:
   the fingerprint, as `413` with reason `request_too_large`
   (`IdempotencyRequestTooLargeException`). It's terminal for that body: retrying
   the same request can't succeed.
+- **Rejections get a Problem Details body (2026-12-02, ADR 0008).** The headers
+  above are unchanged, but every rejection now also has an RFC 9457 body with a
+  stable `code` (`IDEMPOTENCY_<REASON>`), instead of an empty one.

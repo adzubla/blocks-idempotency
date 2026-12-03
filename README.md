@@ -515,8 +515,11 @@ settings specific to HTTP (`idempotency.scope.*`, `idempotency.replay.*`,
 - Every rejecting outcome is thrown as a typed `IdempotencyException` rather
   than written to the response directly, so it flows through Spring's normal
   exception-handling machinery just like an exception thrown from a
-  controller method. A default `@ControllerAdvice`, auto-registered by the
-  library, turns each one into a bare status(+headers)/empty-body response.
+  controller method. Each one is a Spring `ErrorResponseException` that
+  carries its whole response: status, headers and an RFC 9457 Problem Details
+  body (see [Error response bodies](#error-response-bodies)). A default
+  `@ControllerAdvice`, auto-registered by the library, writes it as
+  `application/problem+json`.
 - The library's servlet filter sits in front of every request, but it only
   reads a request body or buffers a response for a request that reaches an
   `@Idempotent` handler and reserves a key. Every other endpoint in the
@@ -563,20 +566,21 @@ settings specific to HTTP (`idempotency.scope.*`, `idempotency.replay.*`,
 outcomes, so a client can always tell the root cause apart from any other
 error the application itself might return at that status code, without
 parsing a body. Only the in-progress-duplicate case additionally carries
-`Retry-After`, since it alone means "resend with the same key." The only
-response the library ever writes a body for is a `2xx` replay, which
-reproduces the original captured response verbatim.
+`Retry-After`, since it alone means "resend with the same key." Every
+rejection also has a Problem Details body whose `code` is `IDEMPOTENCY_`
+followed by the reason in upper case, e.g. `IDEMPOTENCY_COLLISION`; a `2xx`
+replay reproduces the original captured response verbatim.
 
-| Status                | Meaning                                                                           | Exception                                 | `Idempotency-Reject-Reason`          | Other headers                          | Body                   |
-|-----------------------|-----------------------------------------------------------------------------------|-------------------------------------------|--------------------------------------|----------------------------------------|------------------------|
-| `2xx`                 | Fresh execution, or replay of a cached response                                   | —                                         | —                                    | `Idempotency-Replayed: true` on replay | Original response body |
-| `409` + `Retry-After` | In-progress duplicate (reject/wait-timeout/released) — safe to retry the same key | `IdempotencyConflictException`            | `in_progress`\|`released`\|`timeout` | `Retry-After`                          | empty                  |
-| `409`                 | Effect completed but the response can't be replayed (terminal — don't retry)      | `IdempotencyResponseUnavailableException` | `response_unavailable`               | none                                   | empty                  |
-| `422`                 | Same key, different payload (fingerprint collision)                               | `IdempotencyCollisionException`           | `collision`                          | none                                   | empty                  |
-| `400`                 | Key required but missing                                                          | `IdempotencyKeyRequiredException`         | `key_required`                       | none                                   | empty                  |
-| `400`                 | Key value too long, or outside the allowed charset                                | `IdempotencyKeyInvalidException`          | `key_invalid`                        | none                                   | empty                  |
-| `413`                 | Request body over `idempotency.max-request-body-size`                             | `IdempotencyRequestTooLargeException`     | `request_too_large`                  | none                                   | empty                  |
-| `503`                 | Store unavailable and `onStoreFailure = CLOSED`                                   | `IdempotencyFailClosedException`          | `store_unavailable`                  | none                                   | empty                  |
+| Status                | Meaning                                                                           | Exception                                 | `Idempotency-Reject-Reason`          | Other headers                          | Body `code`                                    |
+|-----------------------|-----------------------------------------------------------------------------------|-------------------------------------------|--------------------------------------|----------------------------------------|------------------------------------------------|
+| `2xx`                 | Fresh execution, or replay of a cached response                                   | —                                         | —                                    | `Idempotency-Replayed: true` on replay | Original response body                         |
+| `409` + `Retry-After` | In-progress duplicate (reject/wait-timeout/released) — safe to retry the same key | `IdempotencyConflictException`            | `in_progress`\|`released`\|`timeout` | `Retry-After`                          | `IDEMPOTENCY_IN_PROGRESS`\|`IDEMPOTENCY_RELEASED`\|`IDEMPOTENCY_TIMEOUT` |
+| `409`                 | Effect completed but the response can't be replayed (terminal — don't retry)      | `IdempotencyResponseUnavailableException` | `response_unavailable`               | none                                   | `IDEMPOTENCY_RESPONSE_UNAVAILABLE`             |
+| `422`                 | Same key, different payload (fingerprint collision)                               | `IdempotencyCollisionException`           | `collision`                          | none                                   | `IDEMPOTENCY_COLLISION`                        |
+| `400`                 | Key required but missing                                                          | `IdempotencyKeyRequiredException`         | `key_required`                       | none                                   | `IDEMPOTENCY_KEY_REQUIRED`                     |
+| `400`                 | Key value too long, or outside the allowed charset                                | `IdempotencyKeyInvalidException`          | `key_invalid`                        | none                                   | `IDEMPOTENCY_KEY_INVALID`                      |
+| `413`                 | Request body over `idempotency.max-request-body-size`                             | `IdempotencyRequestTooLargeException`     | `request_too_large`                  | none                                   | `IDEMPOTENCY_REQUEST_TOO_LARGE`                |
+| `503`                 | Store unavailable and `onStoreFailure = CLOSED`                                   | `IdempotencyFailClosedException`          | `store_unavailable`                  | none                                   | `IDEMPOTENCY_STORE_UNAVAILABLE`                |
 
 One response falls outside this table: with the Postgres store, if the
 transaction can't be committed after the handler has already produced its
@@ -585,13 +589,50 @@ transaction can't be committed after the handler has already produced its
 written after the handler has finished, so a `@ControllerAdvice` can't
 reshape it.
 
+#### Error response bodies
+
+A rejection's body is RFC 9457 Problem Details (see
+[ADR 0008](docs/adr/0008-rejections-carry-problem-details.md)):
+
+```json
+{
+  "type": "urn:problem-type:idempotency-collision",
+  "title": "Idempotency key reused",
+  "status": 422,
+  "detail": "This idempotency key was already used with a different request.",
+  "instance": "/orders",
+  "code": "IDEMPOTENCY_COLLISION"
+}
+```
+
+`code` is the stable field for clients to branch on; it lets them tell, say,
+an idempotency `409` (retry with the same key) from a `409` of the
+application's own. `title` and `detail` follow the request's
+`Accept-Language`: the library ships English and Brazilian Portuguese texts.
+Reword or translate them in your `messages.properties` with the keys
+`error.idempotency-<reason>.title` and `.detail`, the reason written with `-`
+instead of `_`:
+
+```properties
+error.idempotency-collision.title=Key already used
+error.idempotency-key-required.detail=Send an Idempotency-Key header.
+```
+
+**With an error-handling library.** The exceptions are Spring
+`ErrorResponseException`s, so an error handler built on Spring's
+`ResponseEntityExceptionHandler` (such as `blocks-error-handler`, or Spring
+Boot's `spring.mvc.problemdetails.enabled`) answers them with the same
+status, headers and body, even when its advice runs before the library's. An
+error handler that sets its own `code` on every `ErrorResponseException` would
+replace `IDEMPOTENCY_*`; `blocks-error-handler` keeps it.
+
 **Overriding error responses.** Because these are ordinary exceptions, your
 own `@ControllerAdvice` can override any single one of them — declare an
 `@ExceptionHandler` for the same exception type (or for the common
 `IdempotencyException` supertype). The library's own advice is registered at
 the lowest precedence, so an application handler for the same type always
-wins, letting you wrap idempotency errors in your standard error body
-instead of the library's default empty one:
+wins. Keep the headers, which clients rely on, by copying them from the
+exception:
 
 ```java
 @ControllerAdvice
@@ -600,7 +641,8 @@ class ApiErrorHandler {
     @ExceptionHandler(IdempotencyCollisionException.class)
     ResponseEntity<ErrorBody> handleCollision(IdempotencyCollisionException ex) {
         return ResponseEntity.status(ex.status())
-                .body(new ErrorBody("IDEMPOTENCY_COLLISION", ex.getMessage()));
+                .headers(ex.getHeaders())
+                .body(new ErrorBody(ex.code(), ex.getMessage()));
     }
 }
 ```

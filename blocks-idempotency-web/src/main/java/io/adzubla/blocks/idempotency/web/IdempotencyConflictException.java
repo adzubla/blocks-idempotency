@@ -1,6 +1,7 @@
 package io.adzubla.blocks.idempotency.web;
 
 import io.adzubla.blocks.idempotency.engine.RejectReason;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 
 import java.time.Duration;
@@ -18,6 +19,7 @@ public final class IdempotencyConflictException extends IdempotencyException {
     public IdempotencyConflictException(RejectReason reason, Duration retryAfter) {
         super(HttpStatus.CONFLICT, reason, "Idempotency conflict: " + reason.wireValue());
         this.retryAfter = retryAfter;
+        getHeaders().set(HttpHeaders.RETRY_AFTER, String.valueOf(retryAfter.toSeconds()));
     }
 
     public Duration retryAfter() {
