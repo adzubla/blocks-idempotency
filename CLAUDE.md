@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issues are tracked as local markdown files under `docs/issues/` (numbered slice files + an `INDEX.md` map table); no GitHub/GitLab remote is configured, so PRs aren't a triage surface. See `docs/agents/issue-tracker.md`.
+Issues are tracked as local markdown files under `docs/issues/` (numbered slice files + an `INDEX.md` map table); the GitHub remote (`origin`) isn't used for tracking: work is committed straight to `main`, so neither GitHub issues nor PRs are a triage surface. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
