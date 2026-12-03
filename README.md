@@ -224,6 +224,8 @@ curl -i -X POST localhost:8080/orders -H 'X-Idempotency-Key: 01J9Z3K8Q2' \
      -H 'Content-Type: application/json' -d '{"sku":"B7","qty":1}'
 # HTTP/1.1 422
 # Idempotency-Reject-Reason: collision
+# Content-Type: application/problem+json
+# {"type":"urn:problem-type:idempotency-collision","status":422,"code":"IDEMPOTENCY_COLLISION",...}
 ```
 
 The listener variants look the same, with the listener annotation in place of
@@ -232,7 +234,9 @@ the mapping annotation (see [5. Idempotent entrypoints](#5-idempotent-entrypoint
 ### 3.3. The `@Idempotent` annotation
 
 `@Idempotent` goes on a controller method or a listener method (method level
-only, not on a class):
+only, not on a class). On a controller it can also go on the interface method
+the controller implements, such as one generated from an OpenAPI spec; it is
+validated at startup either way:
 
 ```java
 @Idempotent(
@@ -1207,7 +1211,8 @@ for (int attempt = 1; ; attempt++) {
 ```
 
 Don't retry `409 response_unavailable` (the effect already ran) or `422
-collision` (a bug in the caller).
+collision` (a bug in the caller). A client can also branch on the body's `code`,
+such as `IDEMPOTENCY_IN_PROGRESS` ([Error response bodies](#error-response-bodies)).
 
 ## 9. Configuration reference
 
@@ -1475,5 +1480,6 @@ Postgres it still waits on the row lock for up to
 | `400 key_invalid` | The key is longer than `idempotency.key.max-length` or contains characters outside `[A-Za-z0-9_.:-]`. |
 | `relation "idempotency_record" does not exist` on the Postgres store | The table was never created. Add it to your migrations ([6.4](#64-postgres)). |
 | Handler ran twice on Redis | `lock-ttl` is shorter than the handler (look for the `completion no-op` `WARN`), Redis lost the key (eviction), or Redis was down with `onStoreFailure = OPEN`. |
+| Every rejection is a `500` with no `Idempotency-Reject-Reason` | An application `@ControllerAdvice` with an `@ExceptionHandler(Exception.class)` runs before the library's and doesn't handle Spring's `ErrorResponseException`. Build it on `ResponseEntityExceptionHandler`, or handle `IdempotencyException` in it ([Error response bodies](#error-response-bodies)). |
 | `500` after a successful handler on Postgres | The commit failed and the effect was rolled back. A retry re-executes ([6.4](#64-postgres)). |
 | Messages requeued in a tight loop (RabbitMQ), or dropped after a few quick retries (Kafka default error handler) | A delivery whose key is still in progress has no retry backoff longer than `lock-ttl` ([5.5](#55-shared-messaging-behavior)). |
