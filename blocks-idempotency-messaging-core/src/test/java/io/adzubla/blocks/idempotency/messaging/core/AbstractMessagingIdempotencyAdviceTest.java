@@ -194,7 +194,7 @@ class AbstractMessagingIdempotencyAdviceTest {
     void storeUnavailableWithFailOpenLetsTheListenerRunUnprotected() throws Throwable {
         store.setUnavailable(true);
 
-        advice.handle(joinPointFor(delivery("key-outage", "{}"), "onMessage"));
+        advice.handle(joinPointFor(delivery("key-outage", "{}"), "onMessageFailOpen"));
 
         assertThat(invocations.get()).isEqualTo(1);
     }
@@ -308,6 +308,10 @@ class AbstractMessagingIdempotencyAdviceTest {
 
         @Idempotent(header = HEADER, keyRequired = false)
         void onMessageOptionalKey(String payload) {
+        }
+
+        @Idempotent(header = HEADER, onStoreFailure = OnStoreFailure.OPEN)
+        void onMessageFailOpen(String payload) {
         }
 
         @Idempotent(header = HEADER, onStoreFailure = OnStoreFailure.CLOSED)

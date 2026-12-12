@@ -96,11 +96,11 @@ both stores.
 18. As a developer, I want per-endpoint annotation attributes to **override** the
     global defaults, so that `/payments` and `/newsletter` can differ while sharing
     one library.
-19. As an operator, I want **fail-open** by default when the store is unavailable,
-    so that a Redis blip doesn't take my whole API down.
-20. As a developer, I want to mark critical endpoints **fail-closed** (503 when the
-    store is unavailable), so that a payment never executes without idempotency
-    protection.
+19. As a developer, I want **fail-closed** by default (503 when the store is
+    unavailable), so that a payment never executes without idempotency protection.
+    *(Changed 2026-12-12: the default was fail-open.)*
+20. As an operator, I want to mark endpoints where a duplicate is harmless
+    **fail-open**, so that a Redis blip doesn't take them down.
 21. As a developer, I want the key to be **required by default** (400 if the header
     or body field is absent), so that I don't silently ship an unprotected endpoint
     I thought was protected.

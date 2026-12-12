@@ -116,7 +116,7 @@ class JmsIdempotencyAdviceTest {
     void storeUnavailableWithFailOpenLetsTheListenerRunUnprotected() throws Throwable {
         store.setUnavailable(true);
 
-        advice.aroundIdempotentListener(joinPointFor("key-outage", "{}"));
+        advice.aroundIdempotentListener(joinPointFor("key-outage", "{}", FailOpenListener.class));
 
         assertThat(invocations.get()).isEqualTo(1);
     }
@@ -333,6 +333,13 @@ class JmsIdempotencyAdviceTest {
     static class OptionalKeyListener {
         @Idempotent(header = HEADER, keyRequired = false)
         @JmsListener(id = "test-listener-optional", destination = DESTINATION)
+        void onMessage(Message message) {
+        }
+    }
+
+    static class FailOpenListener {
+        @Idempotent(header = HEADER, onStoreFailure = OnStoreFailure.OPEN)
+        @JmsListener(id = "test-listener-fail-open", destination = DESTINATION)
         void onMessage(Message message) {
         }
     }

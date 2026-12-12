@@ -69,7 +69,7 @@ class RedisIdempotencyOutageEndToEndTest {
     private AtomicInteger handlerInvocations;
 
     @Test
-    void aStoppedRedisFailsOpenByDefaultAndFailsClosedWhenConfiguredTo() throws Exception {
+    void aStoppedRedisFailsOpenOrClosedAsConfigured() throws Exception {
         // Sanity check while Redis is still up: both endpoints work normally.
         mockMvc.perform(post("/orders-open")
                         .header(Idempotent.IDEMPOTENCY_KEY_HEADER, "sanity-open")
@@ -85,7 +85,7 @@ class RedisIdempotencyOutageEndToEndTest {
 
         REDIS.stop();
 
-        // Default posture (fail-open, ADR/CONTEXT.md "Store failure"): the
+        // onStoreFailure=OPEN (CONTEXT.md "Store failure"): the
         // handler still runs, unprotected, rather than taking the endpoint
         // down over a Redis blip.
         mockMvc.perform(post("/orders-open")
@@ -130,7 +130,7 @@ class RedisIdempotencyOutageEndToEndTest {
             this.handlerInvocations = handlerInvocations;
         }
 
-        @Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER, store = RedisIdempotencyStore.QUALIFIER)
+        @Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER, store = RedisIdempotencyStore.QUALIFIER, onStoreFailure = Idempotent.OnStoreFailure.OPEN)
         @PostMapping("/orders-open")
         ResponseEntity<Map<String, Object>> createOrderFailOpen() {
             int orderId = handlerInvocations.incrementAndGet();

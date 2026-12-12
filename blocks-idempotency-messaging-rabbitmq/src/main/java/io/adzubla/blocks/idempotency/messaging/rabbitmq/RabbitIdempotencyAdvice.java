@@ -40,8 +40,8 @@ import java.util.Optional;
  * AmqpRejectAndDontRequeueException}, which the container recognizes and
  * rejects (requeue=false) - routed onward to whatever dead-letter
  * exchange/queue the application configured on the queue itself (this module
- * owns neither). <b>Fail-closed</b> ({@code onStoreFailure=CLOSED} with the
- * store down) also throws {@link AmqpRejectAndDontRequeueException} - the same
+ * owns neither). <b>Fail-closed</b> ({@code onStoreFailure=CLOSED}, the
+ * default, with the store down) also throws {@link AmqpRejectAndDontRequeueException} - the same
  * {@code requeue=false} primitive as dead-lettering, per the PRD's "{@code
  * channel.basicNack} (requeue=false, relying on a retry/backoff policy)"
  * wording - but with a distinct log message, since which queue this lands in
@@ -49,7 +49,7 @@ import java.util.Optional;
  * back to the original queue once the store has likely recovered - see {@code
  * RabbitIdempotencyEndToEndTest}) is an operational decision made via the
  * queue's own dead-letter configuration rather than in code. {@code
- * onStoreFailure=OPEN} (the default) instead resolves to {@code
+ * onStoreFailure=OPEN} instead resolves to {@code
  * ProceedUnprotected} in the shared skeleton.
  *
  * <p>A duplicate whose key is still in progress throws {@link

@@ -38,11 +38,11 @@ import java.util.Optional;
  * <p><b>Dead-letter</b> (collision, missing/invalid key - PRD §5 terminal
  * cases no consumer-side retry resolves): the delivery is republished to its
  * dead-letter topic via {@link KafkaDeadLetterPublisher} and acked/skipped.
- * <b>Fail-closed</b> ({@code onStoreFailure=CLOSED} with the store down):
+ * <b>Fail-closed</b> ({@code onStoreFailure=CLOSED}, the default, with the store down):
  * transient infrastructure trouble, not a poison message, so the listener is
  * not invoked and the delivery is left un-acked (thrown exception) for the
  * broker to redeliver once the store has likely recovered. {@code
- * onStoreFailure=OPEN} (the default) instead resolves to {@code
+ * onStoreFailure=OPEN} instead resolves to {@code
  * ProceedUnprotected} in the shared skeleton.
  *
  * <p>A duplicate whose key is still in progress is neither acked nor

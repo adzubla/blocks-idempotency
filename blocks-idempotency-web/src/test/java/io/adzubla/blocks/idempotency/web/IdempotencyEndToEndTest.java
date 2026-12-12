@@ -434,7 +434,7 @@ class IdempotencyEndToEndTest {
     void storeUnavailableWithFailOpenLetsTheHandlerRunUnprotected() throws Exception {
         ((InMemoryIdempotencyStore) idempotencyStore).setUnavailable(true);
 
-        mockMvc.perform(post("/orders")
+        mockMvc.perform(post("/orders-fail-open")
                         .header(Idempotent.IDEMPOTENCY_KEY_HEADER, "key-outage-1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"amount\":10}"))
@@ -443,6 +443,20 @@ class IdempotencyEndToEndTest {
                 .andExpect(jsonPath("$.orderId").value(1));
 
         assertThat(handlerInvocations.get()).isEqualTo(1);
+    }
+
+    @Test
+    void storeUnavailableReturns503ByDefaultWithoutExecutingTheHandler() throws Exception {
+        ((InMemoryIdempotencyStore) idempotencyStore).setUnavailable(true);
+
+        mockMvc.perform(post("/orders")
+                        .header(Idempotent.IDEMPOTENCY_KEY_HEADER, "key-outage-default")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":10}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(header().string("Idempotency-Reject-Reason", "store_unavailable"));
+
+        assertThat(handlerInvocations.get()).isZero();
     }
 
     @Test
@@ -645,6 +659,13 @@ class IdempotencyEndToEndTest {
         @Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER, ttl = "PT2H")
         @PostMapping("/orders-custom-ttl")
         ResponseEntity<Map<String, Object>> createOrderWithCustomTtl(@RequestBody Map<String, Object> body) {
+            int orderId = handlerInvocations.incrementAndGet();
+            return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("orderId", orderId));
+        }
+
+        @Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER, onStoreFailure = OnStoreFailure.OPEN)
+        @PostMapping("/orders-fail-open")
+        ResponseEntity<Map<String, Object>> createOrderFailOpen(@RequestBody Map<String, Object> body) {
             int orderId = handlerInvocations.incrementAndGet();
             return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("orderId", orderId));
         }

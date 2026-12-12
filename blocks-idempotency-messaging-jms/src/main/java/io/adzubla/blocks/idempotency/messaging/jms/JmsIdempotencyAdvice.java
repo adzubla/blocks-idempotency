@@ -49,13 +49,13 @@ import java.util.Optional;
  * KafkaDeadLetterPublisher} - the delivery is explicitly republished to its
  * dead-letter destination via {@link JmsDeadLetterPublisher} and acked/skipped
  * (not left for the broker's own redelivery loop). <b>Fail-closed</b> ({@code
- * onStoreFailure=CLOSED} with the store down): transient infrastructure
+ * onStoreFailure=CLOSED}, the default, with the store down): transient infrastructure
  * trouble, not a poison message, so the listener is not invoked and the
  * delivery is left un-acked (thrown exception, causing a JMS session
  * rollback) for the broker to redeliver once the store has likely recovered -
  * "nack-with-backoff", relying entirely on the broker's own
  * redelivery/backoff policy, same as the Kafka module's fail-closed seam.
- * {@code onStoreFailure=OPEN} (the default) instead resolves to {@code
+ * {@code onStoreFailure=OPEN} instead resolves to {@code
  * ProceedUnprotected} in the shared skeleton.
  *
  * <p>A duplicate whose key is still in progress throws {@link

@@ -81,7 +81,7 @@ class KafkaRedisIdempotencyOutageEndToEndTest {
     private AtomicInteger listenerInvocations;
 
     @Test
-    void aStoppedRedisFailsOpenByDefaultAndLeavesTheDeliveryUnackedWhenFailClosed() {
+    void aStoppedRedisFailsOpenWhenConfiguredToAndLeavesTheDeliveryUnackedWhenFailClosed() {
         // Sanity check while Redis is still up: both listeners work normally.
         send("orders-open", "sanity-open", "{}");
         send("orders-closed", "sanity-closed", "{}");
@@ -89,7 +89,7 @@ class KafkaRedisIdempotencyOutageEndToEndTest {
 
         REDIS.stop();
 
-        // Default posture (fail-open): the listener still runs, unprotected, rather
+        // onStoreFailure=OPEN: the listener still runs, unprotected, rather
         // than the outage silently swallowing every delivery.
         send("orders-open", "outage-open", "{}");
         await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> assertThat(listenerInvocations.get()).isEqualTo(3));
@@ -168,7 +168,7 @@ class KafkaRedisIdempotencyOutageEndToEndTest {
             this.listenerInvocations = listenerInvocations;
         }
 
-        @Idempotent(header = HEADER, store = RedisIdempotencyStore.QUALIFIER)
+        @Idempotent(header = HEADER, store = RedisIdempotencyStore.QUALIFIER, onStoreFailure = OnStoreFailure.OPEN)
         @KafkaListener(id = "orders-open-listener", topics = "orders-open")
         void onOpenMessage(ConsumerRecord<String, String> record) {
             listenerInvocations.incrementAndGet();

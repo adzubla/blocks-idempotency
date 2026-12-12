@@ -159,7 +159,7 @@ class RabbitIdempotencyAdviceTest {
     void storeUnavailableWithFailOpenLetsTheListenerRunUnprotected() throws Throwable {
         store.setUnavailable(true);
 
-        advice.aroundIdempotentListener(joinPointFor("key-outage"));
+        advice.aroundIdempotentListener(joinPointFor("key-outage", "{}", FailOpenListener.class));
 
         assertThat(invocations.get()).isEqualTo(1);
     }
@@ -262,6 +262,13 @@ class RabbitIdempotencyAdviceTest {
     static class OptionalKeyListener {
         @Idempotent(header = HEADER, keyRequired = false)
         @RabbitListener(id = "test-listener-optional", queues = "orders")
+        void onMessage(Message message) {
+        }
+    }
+
+    static class FailOpenListener {
+        @Idempotent(header = HEADER, onStoreFailure = OnStoreFailure.OPEN)
+        @RabbitListener(id = "test-listener-fail-open", queues = "orders")
         void onMessage(Message message) {
         }
     }

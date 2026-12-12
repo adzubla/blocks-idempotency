@@ -21,8 +21,11 @@ public class IdempotencyProperties {
     /** Default response TTL when the annotation leaves {@code ttl=""}. */
     private Duration defaultTtl = Duration.ofHours(24);
 
-    /** Default store-failure posture. Must be {@code OPEN} or {@code CLOSED}, never {@code DEFAULT}. */
-    private OnStoreFailure defaultOnStoreFailure = OnStoreFailure.OPEN;
+    /**
+     * Default store-failure posture. Must be {@code OPEN} or {@code CLOSED}, never {@code DEFAULT}.
+     * {@code CLOSED} so that losing protection is something an application opts into.
+     */
+    private OnStoreFailure defaultOnStoreFailure = OnStoreFailure.CLOSED;
 
     /** Default concurrency behavior. Must be {@code REJECT} or {@code WAIT}, never {@code DEFAULT}. */
     private WhenInProgress defaultWhenInProgress = WhenInProgress.REJECT;

@@ -28,18 +28,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * Proves Slice 007's "the global default is respected" acceptance criterion
- * end-to-end: with {@code idempotency.default-on-store-failure=CLOSED} and no
- * per-endpoint {@code onStoreFailure} override, a store outage yields 503.
+ * end-to-end: with {@code idempotency.default-on-store-failure=OPEN} and no
+ * per-endpoint {@code onStoreFailure} override, the handler runs unprotected
+ * during a store outage instead of the library default's 503.
  * Deliberately a separate Spring context (and test class) from {@link
  * IdempotencyEndToEndTest}, so this global override doesn't disturb that
- * class's fail-open assumptions for its other tests.
+ * class's fail-closed assumptions for its other tests.
  */
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.MOCK,
         classes = StoreFailureGlobalDefaultEndToEndTest.TestApplication.class)
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {
-        "idempotency.default-on-store-failure=CLOSED",
+        "idempotency.default-on-store-failure=OPEN",
         "idempotency.default-store=" + InMemoryIdempotencyStore.QUALIFIER
 })
 class StoreFailureGlobalDefaultEndToEndTest {
@@ -54,16 +55,16 @@ class StoreFailureGlobalDefaultEndToEndTest {
     private IdempotencyStore idempotencyStore;
 
     @Test
-    void storeUnavailableFallsBackToTheGlobalFailClosedDefault() throws Exception {
+    void storeUnavailableFallsBackToTheGlobalFailOpenDefault() throws Exception {
         ((InMemoryIdempotencyStore) idempotencyStore).setUnavailable(true);
 
         mockMvc.perform(post("/orders")
                         .header(Idempotent.IDEMPOTENCY_KEY_HEADER, "key-1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"amount\":10}"))
-                .andExpect(status().isServiceUnavailable());
+                .andExpect(status().isCreated());
 
-        assertThat(handlerInvocations.get()).isZero();
+        assertThat(handlerInvocations.get()).isEqualTo(1);
     }
 
     @Configuration(proxyBeanMethods = false)

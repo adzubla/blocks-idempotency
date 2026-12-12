@@ -182,7 +182,7 @@ class KafkaIdempotencyAdviceTest {
     void storeUnavailableWithFailOpenLetsTheListenerRunUnprotected() throws Throwable {
         store.setUnavailable(true);
 
-        advice.aroundIdempotentListener(joinPointFor("key-outage"));
+        advice.aroundIdempotentListener(joinPointFor("key-outage", "{}", FailOpenListener.class));
 
         assertThat(invocations.get()).isEqualTo(1);
     }
@@ -306,6 +306,13 @@ class KafkaIdempotencyAdviceTest {
     static class OptionalKeyListener {
         @Idempotent(header = HEADER, keyRequired = false)
         @KafkaListener(id = "test-listener-optional", topics = "orders")
+        void onMessage(ConsumerRecord<String, String> record) {
+        }
+    }
+
+    static class FailOpenListener {
+        @Idempotent(header = HEADER, onStoreFailure = OnStoreFailure.OPEN)
+        @KafkaListener(id = "test-listener-fail-open", topics = "orders")
         void onMessage(ConsumerRecord<String, String> record) {
         }
     }

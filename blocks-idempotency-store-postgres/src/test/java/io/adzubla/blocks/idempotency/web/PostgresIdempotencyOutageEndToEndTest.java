@@ -62,7 +62,7 @@ class PostgresIdempotencyOutageEndToEndTest {
     private AtomicInteger handlerInvocations;
 
     @Test
-    void aStoppedPostgresFailsOpenByDefaultAndFailsClosedWhenConfiguredTo() throws Exception {
+    void aStoppedPostgresFailsOpenOrClosedAsConfigured() throws Exception {
         // Sanity check while Postgres is still up: both endpoints work normally.
         mockMvc.perform(post("/orders-open")
                         .header(Idempotent.IDEMPOTENCY_KEY_HEADER, "sanity-open")
@@ -78,7 +78,7 @@ class PostgresIdempotencyOutageEndToEndTest {
 
         POSTGRES.stop();
 
-        // Default posture (fail-open): the handler still runs, unprotected,
+        // onStoreFailure=OPEN: the handler still runs, unprotected,
         // rather than taking the endpoint down over a database blip.
         mockMvc.perform(post("/orders-open")
                         .header(Idempotent.IDEMPOTENCY_KEY_HEADER, "outage-open")
@@ -121,7 +121,7 @@ class PostgresIdempotencyOutageEndToEndTest {
             this.handlerInvocations = handlerInvocations;
         }
 
-        @Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER, store = PostgresIdempotencyStore.QUALIFIER)
+        @Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER, store = PostgresIdempotencyStore.QUALIFIER, onStoreFailure = Idempotent.OnStoreFailure.OPEN)
         @PostMapping("/orders-open")
         ResponseEntity<Map<String, Object>> createOrderFailOpen() {
             int orderId = handlerInvocations.incrementAndGet();

@@ -67,8 +67,10 @@ not stacked checks: each request uses one strategy and produces one effective ke
   throwing, **releases the key** for a genuine retry.
 - **Expiration**: an expired key = a new key (re-executes). No tombstone, no
   "expiration error". Default TTL of **24h**, configurable per endpoint.
-- **Store failure (store unavailable)**: **fail-open** by default (let it through
-  unprotected); **fail-closed** (503) optional per endpoint. Global default
+- **Store failure (store unavailable)**: **fail-closed** by default (HTTP 503;
+  a listener delivery is handed back to the broker); **fail-open** (let it through
+  unprotected) optional per endpoint. Losing protection is opted into, because the
+  representative uses (an order, a payment) can't afford a silent duplicate. Global default
   adjustable via `application.properties`. Precedence: endpoint > global.
 - **Key required** by default: missing header or missing body-path → **400**.
   Configurable with `keyRequired = false` (client opt-in).

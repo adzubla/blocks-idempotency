@@ -99,8 +99,8 @@ hard parts:
 - **Behaving well when the backing store is unavailable** — an ad-hoc
   solution rarely has a considered answer for "what happens if the database
   is down right now," and defaults to either blocking everything or silently
-  losing protection. Here you choose per handler: fail open (run unprotected,
-  the default) or fail closed (`503`).
+  losing protection. Here you choose per handler: fail closed (`503`,
+  the default) or fail open (run unprotected).
 
 Centralizing this logic means one tested implementation, consistent
 behavior across every endpoint and listener in the codebase, and storage that
@@ -255,7 +255,7 @@ validated at startup either way:
 | `store`                | Which store holds the records (`"redis"`, `"postgres"`, see [6](#6-storage)). `""` inherits `idempotency.default-store`.                                        |
 | `ttl`                  | How long a completed response is kept, such as `PT1H` or `1h`. After that the key behaves as a new one. `""` inherits `idempotency.default-ttl`.               |
 | `keyRequired`          | Default `true`: a request or delivery without a key is rejected. `false` lets it through unprotected, with nothing stored. It has no global default.            |
-| `onStoreFailure`       | What to do when the store is unreachable. `OPEN` runs the handler unprotected, `CLOSED` rejects (`503` for HTTP, redelivery for messaging). `DEFAULT` inherits the global setting. |
+| `onStoreFailure`       | What to do when the store is unreachable. `OPEN` runs the handler unprotected, `CLOSED` rejects (`503` for HTTP, redelivery for messaging). `DEFAULT` inherits the global setting, `CLOSED` unless you change it. |
 | `whenInProgress`       | What to do with a duplicate that arrives while the first request is still running. `REJECT` fails it (`409` for HTTP, redelivery for messaging). `WAIT` blocks until the first request finishes (HTTP only; rejected at startup on a listener). `DEFAULT` inherits the global setting. |
 
 **Duration format.** `ttl` and the `idempotency.*` duration properties accept the
@@ -338,7 +338,7 @@ Kafka/RabbitMQ/JMS). What happens to each kind of arrival:
 | Duplicate while the first is still running | `409` with `Retry-After`, or it waits for the result with `whenInProgress = WAIT`. | Failed and redelivered later; the listener doesn't run. |
 | Same key, different payload | `422` | Dead-lettered. |
 | Missing or invalid key | `400` (a missing key passes through unprotected with `keyRequired = false`) | Dead-lettered (same exception). |
-| Store unreachable | Runs unprotected (`onStoreFailure = OPEN`) or `503` (`CLOSED`). | Runs unprotected (`OPEN`), or with `CLOSED` the listener isn't invoked: Kafka and JMS leave the message un-acked for redelivery, RabbitMQ rejects it without requeue. |
+| Store unreachable | `503` (`onStoreFailure = CLOSED`, the default) or runs unprotected (`OPEN`). | Runs unprotected with `OPEN`. With `CLOSED` (the default) the listener isn't invoked: Kafka and JMS leave the message un-acked for redelivery, RabbitMQ rejects it without requeue. |
 
 The HTTP status codes and headers are listed in [5.1](#51-web), and the broker
 behavior in [5.2](#52-kafka) to [5.5](#55-shared-messaging-behavior).
@@ -816,10 +816,22 @@ HTTP behavior described in the [Web](#51-web) section:
   dead-letter topic/queue instead of a `422`/`400` response — Kafka and JMS
   republish it themselves; RabbitMQ relies on the broker's own dead-letter
   configuration via a reject-without-requeue.
-- **A store outage with `onStoreFailure = CLOSED` never invokes the listener.**
-  Kafka and JMS leave the message un-acked, so the broker redelivers it.
-  RabbitMQ rejects it without requeue, so it is dead-lettered (or dropped) per
+- **A store outage with `onStoreFailure = CLOSED` (the default) never invokes the
+  listener.** Kafka and JMS leave the message un-acked, so the broker redelivers
+  it. RabbitMQ rejects it without requeue, so it is dead-lettered (or dropped) per
   the queue's own configuration. With `OPEN` the listener runs unprotected.
+  **With the container defaults, an outage can lose messages:**
+  - **Kafka:** `DefaultErrorHandler` gives up within milliseconds, then logs and
+    skips the record. Configure a backoff that outlasts an outage, or a
+    recoverer that publishes to a dead-letter topic.
+  - **RabbitMQ:** a queue without a dead-letter exchange drops the message.
+    Configure one, ideally into a TTL'd retry queue.
+  - **JMS:** once the broker's redelivery attempts run out, the message goes
+    wherever the broker sends exhausted messages. Set the redelivery delay and
+    max attempts to outlast an outage.
+
+  If you can't configure this and a duplicate is harmless, use `OPEN` on that
+  listener.
 - **The effective key has no principal.** Its scope is destination
   (topic/queue) + listener id + key value, since there's no HTTP-style
   authenticated principal in a message delivery.
@@ -1111,9 +1123,9 @@ assume:
 |-----------|--------------|--------------------|
 | **Reactive stack (WebFlux)** | The HTTP integration is a Servlet filter and Spring MVC interceptor; it does not apply. | Use the messaging modules or build on `core` directly. |
 | **Postgres store with an async handler** (`CompletableFuture`, `DeferredResult`, `Callable`, streaming, reactive return types) | **Application startup fails.** The reservation is the reserving thread's open transaction, which an async handler would leave behind. | Make the handler synchronous, or use Redis for that endpoint. |
-| **Side effect outside your database, needing a hard guarantee** (payment gateway, email) | Redis is best-effort. A Redis eviction, a handler that outlasts `lock-ttl`, or (with the default fail-open posture) a Redis outage lets a retry run the effect again. | Pass your own idempotency key to the downstream system as well. No store can make an external call exactly-once. |
+| **Side effect outside your database, needing a hard guarantee** (payment gateway, email) | Redis is best-effort. A Redis eviction, a handler that outlasts `lock-ttl`, or (with `onStoreFailure = OPEN`) a Redis outage lets a retry run the effect again. | Pass your own idempotency key to the downstream system as well. No store can make an external call exactly-once. |
 | **Exactly-once on Postgres, but the effect writes elsewhere** | The guarantee only covers writes made in the same database and transaction as the idempotency record. For an effect elsewhere, Postgres is no stronger than Redis. | Pick the store on other grounds (Redis doesn't hold a database connection for the whole handler) and pass your own key downstream. |
-| **Fail-open posture** (`onStoreFailure=OPEN`, the default) | While the store is down, requests run unprotected, so duplicates are not prevented. | Set `CLOSED` on endpoints where a duplicate is worse than a `503`. |
+| **Store outage** | With the default `onStoreFailure=CLOSED`, HTTP requests get a `503` and listeners don't run; messages can be lost unless the container retries or dead-letters them ([5.5](#55-shared-messaging-behavior)). With `OPEN`, handlers run unprotected, so duplicates are not prevented. | Keep `CLOSED` where a duplicate is worse than a `503`; set `OPEN` where it is harmless. |
 | **Large or streaming HTTP responses** | A response over `idempotency.max-body-size` (1MB) is not cached, so a duplicate gets `409 response_unavailable` instead of a replay. Up to that size the response is buffered before it is sent; on the Postgres store it is buffered in full. | Raise the limit, or don't mark such endpoints `@Idempotent`. |
 | **Request bodies over `idempotency.max-request-body-size`** (1MB) | Rejected with `413 request_too_large`, whichever key strategy you use. | Raise the limit, or send a smaller body. |
 | **Messaging: you want the original result replayed** | Messaging is dedupe-only. A duplicate is acked and skipped; nothing is cached or replayed. | Make the listener's effect observable elsewhere (a row, an event). |
@@ -1138,7 +1150,7 @@ unprotected when Redis is down. Give the handler a generous `lock-ttl`
 @PostMapping("/payments")
 @Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER,
         store = RedisIdempotencyStore.QUALIFIER,
-        onStoreFailure = Idempotent.OnStoreFailure.CLOSED)
+        onStoreFailure = Idempotent.OnStoreFailure.CLOSED)   // the default, explicit here
 ResponseEntity<Receipt> pay(@RequestBody PaymentRequest request,
                             @RequestHeader("X-Idempotency-Key") String key) {
     return ResponseEntity.ok(gateway.charge(request, key));   // forward the key downstream
@@ -1240,7 +1252,7 @@ annotation always wins.
 |----------|---------|------------|---------|
 | `idempotency.default-store` | none, **required** unless every `@Idempotent` sets `store` | all | Store qualifier (`redis`, `postgres`, or `in-memory` if you registered that store). Startup fails if it is empty and an `@Idempotent` doesn't set its own. |
 | `idempotency.default-ttl` | `24h` | all | How long a completed response is kept. |
-| `idempotency.default-on-store-failure` | `OPEN` | all | `OPEN` or `CLOSED`. `DEFAULT` is not allowed here. |
+| `idempotency.default-on-store-failure` | `CLOSED` | all | `OPEN` or `CLOSED`. `DEFAULT` is not allowed here. |
 | `idempotency.default-when-in-progress` | `REJECT` | all | `REJECT` or `WAIT`. `DEFAULT` is not allowed here, and `WAIT` fails startup for messaging listeners. |
 | `idempotency.lock-ttl` | `30s` | all | How long a reservation is held before an abandoned one is treated as gone. Set it above your slowest handler ([6.3](#63-redis)). |
 | `idempotency.wait-timeout` | `5s` | HTTP | How long a `WAIT` duplicate blocks for the first request's result before getting `409 timeout`. |
@@ -1480,13 +1492,13 @@ Postgres it still waits on the row lock for up to
 | Symptom | Likely cause |
 |---------|--------------|
 | Application fails to start naming an `@Idempotent` handler | Both or neither of `header`/`fieldPath`, an invalid `ttl`, no store set or a `store` with no matching bean, `WAIT` on a messaging listener, a listener without a `ConsumerRecord`/`Message` parameter, or an async handler on the Postgres store. |
-| Every call executes the handler, with no errors | The transport module (`web` or a messaging module) is missing from the classpath, so `@Idempotent` is ignored; check the startup log for `Idempotency configuration valid: N @Idempotent endpoint(s) validated`. Or the caller sends no key and the handler has `keyRequired = false`, or the store is down with the default `onStoreFailure = OPEN` (`fail_open` metric, `WARN` logs). A missing store module fails startup instead. |
+| Every call executes the handler, with no errors | The transport module (`web` or a messaging module) is missing from the classpath, so `@Idempotent` is ignored; check the startup log for `Idempotency configuration valid: N @Idempotent endpoint(s) validated`. Or the caller sends no key and the handler has `keyRequired = false`, or the store is down and the handler has `onStoreFailure = OPEN` (`fail_open` metric, `WARN` logs). A missing store module fails startup instead. |
 | Retries are not recognized as retries | The client generates a new key on each attempt, or the key comes from a field that differs between attempts. |
 | `422 collision` on a legitimate retry | The body or query string changed between attempts (including a timestamp inside the body), or a `fieldPath` value isn't unique per intent. |
 | `409 response_unavailable` | The response was over `idempotency.max-body-size`, or the capture filter isn't in the filter chain (`WARN` in the log). Not retryable. |
 | `400 key_required` | The request has no key and the handler requires one (`keyRequired = true`, the default). |
 | `413 request_too_large` | The request body is over `idempotency.max-request-body-size`. |
-| `503 store_unavailable` | The store is unreachable and the handler has `onStoreFailure = CLOSED`. |
+| `503 store_unavailable` | The store is unreachable and the handler has `onStoreFailure = CLOSED` (the default). |
 | `409 in_progress` that never clears | The first request is still running, or it crashed. The key frees itself once `lock-ttl` expires. |
 | `400 key_invalid` | The key is longer than `idempotency.key.max-length` or contains characters outside `[A-Za-z0-9_.:-]`. |
 | `relation "idempotency_record" does not exist` on the Postgres store | The table was never created. Add it to your migrations ([6.4](#64-postgres)). |

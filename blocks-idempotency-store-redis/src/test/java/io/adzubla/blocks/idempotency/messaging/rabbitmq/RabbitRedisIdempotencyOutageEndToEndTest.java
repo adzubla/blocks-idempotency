@@ -72,7 +72,7 @@ class RabbitRedisIdempotencyOutageEndToEndTest {
     private AtomicInteger listenerInvocations;
 
     @Test
-    void aStoppedRedisFailsOpenByDefaultAndRejectsTheDeliveryWithoutInvokingTheListenerWhenFailClosed() {
+    void aStoppedRedisFailsOpenWhenConfiguredToAndRejectsTheDeliveryWithoutInvokingTheListenerWhenFailClosed() {
         // Sanity check while Redis is still up: both listeners work normally.
         send(OPEN_QUEUE, "sanity-open", "{}");
         send(CLOSED_QUEUE, "sanity-closed", "{}");
@@ -80,7 +80,7 @@ class RabbitRedisIdempotencyOutageEndToEndTest {
 
         REDIS.stop();
 
-        // Default posture (fail-open): the listener still runs, unprotected, rather
+        // onStoreFailure=OPEN: the listener still runs, unprotected, rather
         // than the outage silently swallowing every delivery.
         send(OPEN_QUEUE, "outage-open", "{}");
         await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> assertThat(listenerInvocations.get()).isEqualTo(3));
@@ -134,7 +134,7 @@ class RabbitRedisIdempotencyOutageEndToEndTest {
             this.listenerInvocations = listenerInvocations;
         }
 
-        @Idempotent(header = HEADER, store = RedisIdempotencyStore.QUALIFIER)
+        @Idempotent(header = HEADER, store = RedisIdempotencyStore.QUALIFIER, onStoreFailure = OnStoreFailure.OPEN)
         @RabbitListener(id = "orders-open-listener", queues = OPEN_QUEUE)
         void onOpenMessage(Message message) {
             listenerInvocations.incrementAndGet();
