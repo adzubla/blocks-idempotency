@@ -64,6 +64,14 @@
             <scope>test</scope>
         </dependency>
 
+        <!-- Test: a JPA save() is only flushed at commit (PostgresJpaCommitFailureEndToEndTest). Excluded from
+             every other test's auto-configuration in src/test/resources/application.properties. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+            <scope>test</scope>
+        </dependency>
+
         <!-- Test: schema setup. The tests apply the shipped schema script through Flyway; the library
              itself doesn't use Flyway, the application applies the script with its own migration tool. -->
         <dependency>

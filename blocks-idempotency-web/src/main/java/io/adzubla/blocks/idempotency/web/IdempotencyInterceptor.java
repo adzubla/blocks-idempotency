@@ -24,8 +24,10 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.servlet.HandlerExceptionResolver;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.util.ContentCachingResponseWrapper;
 import org.springframework.web.util.WebUtils;
@@ -84,12 +86,14 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
     private final IdempotencyEngineRegistry engineRegistry;
     private final IdempotencyProperties properties;
     private final PrincipalClaimResolver principalClaimResolver;
+    private final RolledBackEffectResponder rolledBackEffectResponder;
 
     public IdempotencyInterceptor(IdempotencyEngineRegistry engineRegistry, IdempotencyProperties properties,
-            PrincipalClaimResolver principalClaimResolver) {
+            PrincipalClaimResolver principalClaimResolver, ObjectProvider<HandlerExceptionResolver> exceptionResolvers) {
         this.engineRegistry = engineRegistry;
         this.properties = properties;
         this.principalClaimResolver = principalClaimResolver;
+        this.rolledBackEffectResponder = new RolledBackEffectResponder(exceptionResolvers);
     }
 
     @Override
@@ -179,8 +183,11 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
             if (capturing != null) {
                 // Buffer only what could be cached; a larger body streams through. A store that
                 // commits the effect in complete() keeps the whole body, so a rolled-back effect
-                // can still replace it with a 500.
+                // can still replace it with an error.
                 capturing.startCapture(engine.commitsEffect() ? Long.MAX_VALUE : properties.getMaxBodySize().toBytes());
+            }
+            if (engine.commitsEffect()) {
+                rolledBackEffectResponder.beforeHandler(request, response);
             }
             request.setAttribute(ATTR_EFFECTIVE_KEY, key);
             request.setAttribute(ATTR_POLICY, policy);
@@ -215,12 +222,23 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
             // The store rolled the handler's effect back at commit. The 2xx the
             // handler produced is still only buffered (IdempotencyFilter), so
             // replace it rather than tell the client something happened that didn't.
-            log.error("Idempotent effect rolled back at commit - responding 500 instead of the handler's {}: {} {} key={}",
-                    response.getStatus(), key.route(), key.handler(), key.value(), e);
+            int handlerStatus = response.getStatus();
             if (!response.isCommitted()) {
-                response.reset();
-                response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+                rolledBackEffectResponder.respond(request, response, handler, e.getCause());
             }
+            logRolledBack(key, handlerStatus, response, e);
+        }
+    }
+
+    /** {@code ERROR} unless the application answered the cause as an ordinary outcome, such as a 409 for a duplicate. */
+    private static void logRolledBack(EffectiveKey key, int handlerStatus, HttpServletResponse response, EffectRolledBackException e) {
+        String message = "Idempotent effect rolled back at commit - responding {} instead of the handler's {}: {} {} key={}";
+        if (response.isCommitted() || response.getStatus() >= HttpServletResponse.SC_INTERNAL_SERVER_ERROR) {
+            log.error(message, response.getStatus(), handlerStatus, key.route(), key.handler(), key.value(), e);
+        } else {
+            // No stack trace: the store has already logged it.
+            log.warn(message + ": {}", response.getStatus(), handlerStatus, key.route(), key.handler(), key.value(),
+                    String.valueOf(e.getCause()));
         }
     }
 

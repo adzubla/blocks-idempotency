@@ -86,7 +86,8 @@ This uses only Spring MVC API and adds nothing to the library's public API.
 - `complete()` also wraps failures of the store's own `UPDATE`, so the application's
   advice sees those too.
 
-## To confirm in the implementation
+## Verification
 
-The spike's prototype used only Spring's composite resolver and didn't restore any
-header, and this repo's test suite never ran against it.
+Implemented on 2026-12-12 (issue 069). Tests reproduce the `500` and then the
+application's `409` for a JPA `save()` with an assigned id and for a deferred
+constraint, on PostgreSQL.

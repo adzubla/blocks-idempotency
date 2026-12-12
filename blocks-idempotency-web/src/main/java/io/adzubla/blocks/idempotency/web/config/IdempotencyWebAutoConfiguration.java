@@ -21,6 +21,7 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.MessageSource;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.Ordered;
+import org.springframework.web.servlet.HandlerExceptionResolver;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
@@ -72,8 +73,8 @@ public class IdempotencyWebAutoConfiguration {
 
     @Bean
     public IdempotencyInterceptor idempotencyInterceptor(IdempotencyEngineRegistry engineRegistry, IdempotencyProperties properties,
-            PrincipalClaimResolver principalClaimResolver) {
-        return new IdempotencyInterceptor(engineRegistry, properties, principalClaimResolver);
+            PrincipalClaimResolver principalClaimResolver, ObjectProvider<HandlerExceptionResolver> exceptionResolvers) {
+        return new IdempotencyInterceptor(engineRegistry, properties, principalClaimResolver, exceptionResolvers);
     }
 
     @Bean

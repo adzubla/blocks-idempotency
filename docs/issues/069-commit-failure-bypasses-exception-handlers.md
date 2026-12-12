@@ -1,7 +1,7 @@
 # Slice 069 — Postgres commit failure answers an empty 500 instead of the application's error
 
 > Source: spike handoff, `blocks-error-handler` × `blocks-idempotency` (2026-12-12) · Type: AFK
-> Status: ready-for-agent
+> Status: done
 
 Severity: **high** for applications using JPA. Design:
 [ADR 0009](../adr/0009-commit-failures-go-through-exception-resolvers.md).
@@ -44,15 +44,28 @@ Notes for the implementer:
 
 ## Acceptance criteria
 
-- [ ] A unique violation found at commit answers what the application's advice returns for the cause, tested with a deferred constraint (JDBC) and with a JPA `save()` that isn't flushed.
-- [ ] A `HandlerExceptionResolver` bean declared by the application is consulted too.
-- [ ] With no matching handler, or if a resolver throws or returns a view, the answer is still a bare `500`, never the handler's `2xx`.
-- [ ] CORS headers survive on the error response, once each; headers set by the handler (`Location`, a custom `X-Order-Id`, a cookie) don't.
-- [ ] The effect and the reservation are still rolled back, and a retry with the same key executes again.
-- [ ] A commit failure resolved to `4xx` logs `WARN` in the interceptor; a `5xx` logs `ERROR`.
-- [ ] README updated: the "One response falls outside this table" paragraph in 5.1, 6.4 (naming the JPA flush at commit), the log table and the "`500` after a successful handler on Postgres" troubleshooting row.
-- [ ] ADR 0003's commit-failure consequence points to ADR 0009.
+- [x] A unique violation found at commit answers what the application's advice returns for the cause, tested with a deferred constraint (JDBC) and with a JPA `save()` that isn't flushed.
+- [x] A `HandlerExceptionResolver` bean declared by the application is consulted too.
+- [x] With no matching handler, or if a resolver throws or returns a view, the answer is still a bare `500`, never the handler's `2xx`.
+- [x] CORS headers survive on the error response, once each; headers set by the handler (`Location`, a custom `X-Order-Id`, a cookie) don't.
+- [x] The effect and the reservation are still rolled back, and a retry with the same key executes again.
+- [x] A commit failure resolved to `4xx` logs `WARN` in the interceptor; a `5xx` logs `ERROR`.
+- [x] README updated: the "One response falls outside this table" paragraph in 5.1, 6.4 (naming the JPA flush at commit), the log table and the "`500` after a successful handler on Postgres" troubleshooting row.
+- [x] ADR 0003's commit-failure consequence points to ADR 0009.
 
 ## Blocked by
 
 —
+
+## Comments
+
+- 2026-12-12 — Implemented. `RolledBackEffectResponder` (package-private) keeps the
+  headers set before the handler, resolves the cause and falls back to the bare
+  `500`; `IdempotencyInterceptor` calls it and logs the outcome. The interceptor's
+  constructor gained an `ObjectProvider<HandlerExceptionResolver>`.
+- Tests: `CommitFailureEndToEndTest` (web, a store that fails to commit: advice,
+  resolver bean, headers, `2xx` from the advice, retry, fallbacks, log level),
+  `PostgresJpaCommitFailureEndToEndTest` and a deferred-constraint case in
+  `PostgresTransactionBoundaryEndToEndTest`. They run through MockMvc, not a real
+  servlet container. JPA auto-configuration is excluded from the Postgres module's
+  other tests in `application.properties`.

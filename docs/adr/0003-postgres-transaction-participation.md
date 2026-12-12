@@ -176,6 +176,9 @@ capture.
   interceptor one `catch`, but neither depends on spring-tx or knows which store is
   in use. Moving the commit ahead of `afterCompletion` (e.g. into `postHandle`,
   where the exception-handler chain still applies) was not attempted.
+  **Amended by [ADR 0009](0009-commit-failures-go-through-exception-resolvers.md)
+  (2026-12-12, issue 069):** the cause now goes to the application's exception
+  resolvers, and the bare `500` is only the fallback.
 - **Async handlers now reach the store, and still don't work with it.** The web
   module handles asynchronously completed handlers for stores with no thread
   affinity (ADR 0006), which changes how the unsupported Postgres combination

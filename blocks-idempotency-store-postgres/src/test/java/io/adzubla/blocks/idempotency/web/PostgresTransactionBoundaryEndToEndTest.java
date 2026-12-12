@@ -10,18 +10,23 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.DefaultTransactionDefinition;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -72,6 +77,24 @@ class PostgresTransactionBoundaryEndToEndTest {
     }
 
     @Test
+    void aDeferredConstraintViolatedAtCommitIsAnsweredByTheApplicationsAdvice() throws Exception {
+        sendDeferred("deferred-1").andExpect(status().isCreated());
+
+        sendDeferred("deferred-2")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DUPLICATE_VALUE"));
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM test_deferred_orders", Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM idempotency_record WHERE idempotency_key = 'deferred-2'", Integer.class))
+                .isZero();
+    }
+
+    private ResultActions sendDeferred(String key) throws Exception {
+        return mockMvc.perform(post("/orders-deferred").header(Idempotent.IDEMPOTENCY_KEY_HEADER, key)
+                .contentType(MediaType.APPLICATION_JSON).content("{}"));
+    }
+
+    @Test
     void theStoresLockTimeoutDoesNotLeakIntoTheHandlersTransaction() throws Exception {
         String connectionDefault = jdbc.queryForObject("SHOW lock_timeout", String.class);
 
@@ -88,6 +111,23 @@ class PostgresTransactionBoundaryEndToEndTest {
         @Bean
         BoundaryController boundaryController(JdbcTemplate jdbc, PlatformTransactionManager transactionManager) {
             return new BoundaryController(jdbc, transactionManager);
+        }
+
+        @Bean
+        Advice advice() {
+            return new Advice();
+        }
+    }
+
+    /** Doesn't handle a rollback-only transaction: that one stays a bare 500. */
+    @RestControllerAdvice
+    static class Advice {
+
+        @ExceptionHandler(DataIntegrityViolationException.class)
+        ProblemDetail duplicate(DataIntegrityViolationException ex) {
+            ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.CONFLICT);
+            problem.setProperty("code", "DUPLICATE_VALUE");
+            return problem;
         }
     }
 
@@ -111,6 +151,13 @@ class PostgresTransactionBoundaryEndToEndTest {
             TransactionStatus inner = transactionManager.getTransaction(new DefaultTransactionDefinition());
             transactionManager.rollback(inner);
             return ResponseEntity.status(HttpStatus.CREATED).header("Location", "/orders/1").body(Map.of("created", true));
+        }
+
+        @Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER)
+        @PostMapping("/orders-deferred")
+        ResponseEntity<Map<String, Object>> createOrderWithADeferredConstraint(@RequestBody Map<String, Object> body) {
+            jdbc.update("INSERT INTO test_deferred_orders (reference) VALUES ('A-1')");
+            return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("created", true));
         }
 
         @Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER)
