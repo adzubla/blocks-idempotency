@@ -165,12 +165,13 @@ class RabbitIdempotencyAdviceTest {
     }
 
     @Test
-    void storeUnavailableWithFailClosedRejectsWithoutRequeueRatherThanInvokingTheListener() throws Throwable {
+    void storeUnavailableWithFailClosedFailsTheDeliveryForRequeueRatherThanInvokingTheListener() throws Throwable {
         store.setUnavailable(true);
 
         assertThatThrownBy(
                 () -> advice.aroundIdempotentListener(joinPointFor("key-outage-closed", "{}", FailClosedListener.class)))
-                .isInstanceOf(AmqpRejectAndDontRequeueException.class);
+                // Not AmqpRejectAndDontRequeueException: a queue without a dead-letter exchange would drop the message.
+                .isInstanceOf(IllegalStateException.class);
 
         assertThat(invocations.get()).isZero();
     }

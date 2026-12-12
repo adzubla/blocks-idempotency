@@ -72,7 +72,7 @@ class RabbitRedisIdempotencyOutageEndToEndTest {
     private AtomicInteger listenerInvocations;
 
     @Test
-    void aStoppedRedisFailsOpenWhenConfiguredToAndRejectsTheDeliveryWithoutInvokingTheListenerWhenFailClosed() {
+    void aStoppedRedisFailsOpenWhenConfiguredToAndRequeuesTheDeliveryWithoutInvokingTheListenerWhenFailClosed() {
         // Sanity check while Redis is still up: both listeners work normally.
         send(OPEN_QUEUE, "sanity-open", "{}");
         send(CLOSED_QUEUE, "sanity-closed", "{}");
@@ -85,10 +85,8 @@ class RabbitRedisIdempotencyOutageEndToEndTest {
         send(OPEN_QUEUE, "outage-open", "{}");
         await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> assertThat(listenerInvocations.get()).isEqualTo(3));
 
-        // onStoreFailure=CLOSED: the delivery is rejected without requeue (the
-        // FailClosed branch throws AmqpRejectAndDontRequeueException, Slice 044)
-        // rather than running unprotected - the listener is never invoked, whether
-        // or not the operator has configured a retry/backoff DLX on this queue.
+        // onStoreFailure=CLOSED: the delivery fails and is requeued rather than running
+        // unprotected - the listener is never invoked while Redis stays down.
         send(CLOSED_QUEUE, "outage-closed", "{}");
         await().pollDelay(Duration.ofSeconds(3)).atMost(Duration.ofSeconds(15))
                 .untilAsserted(() -> assertThat(listenerInvocations.get()).isEqualTo(3));

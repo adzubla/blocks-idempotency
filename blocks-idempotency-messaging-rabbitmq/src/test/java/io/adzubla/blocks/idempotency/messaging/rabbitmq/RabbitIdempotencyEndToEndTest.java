@@ -56,8 +56,6 @@ class RabbitIdempotencyEndToEndTest {
     private static final String DEAD_LETTER_EXCHANGE = "orders.dlx";
     private static final String DEAD_LETTER_QUEUE = "orders.dlq";
     private static final String FAIL_CLOSED_QUEUE = "orders-fail-closed";
-    private static final String FAIL_CLOSED_RETRY_EXCHANGE = "orders-fail-closed.retry-dlx";
-    private static final String FAIL_CLOSED_RETRY_QUEUE = "orders-fail-closed.retry";
 
     @Autowired
     private RabbitTemplate rabbitTemplate;
@@ -151,20 +149,19 @@ class RabbitIdempotencyEndToEndTest {
     }
 
     @Test
-    void storeUnavailableWithFailClosedIsNackedWithBackoffUntilTheStoreRecovers() {
+    void storeUnavailableWithFailClosedIsRequeuedUntilTheStoreRecovers() {
         idempotencyStore.setUnavailable(true);
 
         sendFailClosed("key-outage-closed", "{\"amount\":10}");
 
-        // While the store stays down, each delivery is rejected without requeue (not acked, not
-        // silently skipped) and lands in the TTL-holding retry queue rather than the listener -
-        // proving the nack-with-backoff mechanism, not just "eventually redelivered somehow".
-        await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(listenerInvocations.get()).isZero());
+        // While the store stays down, the delivery is requeued over and over without running the listener.
+        await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(5))
+                .until(() -> listenerInvocations.get() == 0);
 
         idempotencyStore.setUnavailable(false);
 
-        // Once the store recovers, the retry queue's TTL expires and dead-letters the message
-        // back onto the original queue, where it succeeds - it was never lost, only delayed.
+        // Once the store recovers, the next redelivery runs the listener: the queue has no
+        // dead-letter exchange, so a reject without requeue would have dropped the message.
         await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(listenerInvocations.get()).isEqualTo(1));
     }
 
@@ -218,33 +215,10 @@ class RabbitIdempotencyEndToEndTest {
             return BindingBuilder.bind(ordersDeadLetterQueue).to(ordersDeadLetterExchange).with(QUEUE);
         }
 
-        // The fail-closed queue's own dead-letter config is the "nack-with-backoff" mechanism
-        // (PRD §5): a rejected (requeue=false) delivery lands in a TTL-holding retry queue, which
-        // itself dead-letters back onto this queue once the TTL expires - a delayed-redelivery
-        // loop entirely external to the advice, which only ever rejects without requeue.
+        // Deliberately without a dead-letter exchange: a fail-closed delivery must survive on a plain queue.
         @Bean
         Queue orderFailClosedQueue() {
-            return QueueBuilder.nonDurable(FAIL_CLOSED_QUEUE).deadLetterExchange(FAIL_CLOSED_RETRY_EXCHANGE).build();
-        }
-
-        @Bean
-        DirectExchange orderFailClosedRetryExchange() {
-            return new DirectExchange(FAIL_CLOSED_RETRY_EXCHANGE, false, false);
-        }
-
-        @Bean
-        Queue orderFailClosedRetryQueue() {
-            return QueueBuilder.nonDurable(FAIL_CLOSED_RETRY_QUEUE)
-                    .ttl(500)
-                    .deadLetterExchange("")
-                    .deadLetterRoutingKey(FAIL_CLOSED_QUEUE)
-                    .build();
-        }
-
-        @Bean
-        Binding orderFailClosedRetryBinding(@Qualifier("orderFailClosedRetryQueue") Queue orderFailClosedRetryQueue,
-                @Qualifier("orderFailClosedRetryExchange") DirectExchange orderFailClosedRetryExchange) {
-            return BindingBuilder.bind(orderFailClosedRetryQueue).to(orderFailClosedRetryExchange).with(FAIL_CLOSED_QUEUE);
+            return QueueBuilder.nonDurable(FAIL_CLOSED_QUEUE).build();
         }
 
         @Bean

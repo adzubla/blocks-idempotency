@@ -338,7 +338,7 @@ Kafka/RabbitMQ/JMS). What happens to each kind of arrival:
 | Duplicate while the first is still running | `409` with `Retry-After`, or it waits for the result with `whenInProgress = WAIT`. | Failed and redelivered later; the listener doesn't run. |
 | Same key, different payload | `422` | Dead-lettered. |
 | Missing or invalid key | `400` (a missing key passes through unprotected with `keyRequired = false`) | Dead-lettered (same exception). |
-| Store unreachable | `503` (`onStoreFailure = CLOSED`, the default) or runs unprotected (`OPEN`). | Runs unprotected with `OPEN`. With `CLOSED` (the default) the listener isn't invoked: Kafka and JMS leave the message un-acked for redelivery, RabbitMQ rejects it without requeue. |
+| Store unreachable | `503` (`onStoreFailure = CLOSED`, the default) or runs unprotected (`OPEN`). | Runs unprotected with `OPEN`. With `CLOSED` (the default) the listener isn't invoked and the message is left un-acked, so the broker redelivers it. |
 
 The HTTP status codes and headers are listed in [5.1](#51-web), and the broker
 behavior in [5.2](#52-kafka) to [5.5](#55-shared-messaging-behavior).
@@ -713,12 +713,13 @@ dead-lettering here is broker-native rather than library-managed.
 
 #### RabbitMQ behavior
 
-A collision, missing or invalid key, or fail-closed store outage all throw
+A collision or a missing/invalid key throws
 `AmqpRejectAndDontRequeueException`; the broker then routes the rejected
 message per whatever dead-letter exchange/queue you've configured on the
 queue itself — this module doesn't own that configuration, so make sure your
 queue has a dead-letter policy set up if you want rejected messages captured
-rather than dropped. Duplicates, in-progress deliveries and `WAIT` are covered in
+rather than dropped. A store outage with `onStoreFailure = CLOSED` requeues the
+message instead. Duplicates, in-progress deliveries and `WAIT` are covered in
 [Shared messaging behavior](#55-shared-messaging-behavior).
 
 ### 5.4. JMS
@@ -804,9 +805,11 @@ HTTP behavior described in the [Web](#51-web) section:
   - **RabbitMQ:** a thrown exception is requeued immediately, with no delay,
     which makes a tight loop while the lock holds. Quorum queues
     (RabbitMQ 4.x default delivery-limit 20) drop or dead-letter it almost at
-    once. Prefer a delayed-retry topology, such as a dead-letter exchange
-    into a TTL'd retry queue (the same shape `onStoreFailure = CLOSED`
-    relies on), or raise the delivery limit.
+    once. Prefer a delayed retry: set
+    `spring.rabbitmq.listener.simple.default-requeue-rejected=false` (or
+    `.direct.`, for that container type) and give the queue a dead-letter
+    exchange into a TTL'd retry queue that routes back to it. Or raise the
+    delivery limit.
   - **JMS:** redelivery relies on a transacted listener session (Spring
     Boot's default for `@JmsListener`). Plain `AUTO_ACKNOWLEDGE` doesn't
     redeliver. Set the broker's redelivery delay and max attempts (Artemis
@@ -817,15 +820,16 @@ HTTP behavior described in the [Web](#51-web) section:
   republish it themselves; RabbitMQ relies on the broker's own dead-letter
   configuration via a reject-without-requeue.
 - **A store outage with `onStoreFailure = CLOSED` (the default) never invokes the
-  listener.** Kafka and JMS leave the message un-acked, so the broker redelivers
-  it. RabbitMQ rejects it without requeue, so it is dead-lettered (or dropped) per
-  the queue's own configuration. With `OPEN` the listener runs unprotected.
-  **With the container defaults, an outage can lose messages:**
+  listener.** The message is left un-acked, so the broker redelivers it. With
+  `OPEN` the listener runs unprotected. **With the container defaults, an outage
+  can exhaust the redeliveries and lose messages:**
   - **Kafka:** `DefaultErrorHandler` gives up within milliseconds, then logs and
     skips the record. Configure a backoff that outlasts an outage, or a
     recoverer that publishes to a dead-letter topic.
-  - **RabbitMQ:** a queue without a dead-letter exchange drops the message.
-    Configure one, ideally into a TTL'd retry queue.
+  - **RabbitMQ:** a classic queue requeues the message until the store recovers,
+    in a tight loop and with a `WARN` per attempt. A quorum queue drops or
+    dead-letters it at its delivery limit. The delayed retry described above
+    for in-progress keys avoids both.
   - **JMS:** once the broker's redelivery attempts run out, the message goes
     wherever the broker sends exhausted messages. Set the redelivery delay and
     max attempts to outlast an outage.
@@ -1354,7 +1358,7 @@ this counter, check `id.getName()` in a custom `MeterFilter` instead.)
 | `collision`            | The same key showed up with a *different* payload (fingerprint mismatch, `422`).         | **Abnormal.** Always a bug or misuse, never routine.              | Investigate the caller: a client reusing idempotency keys across distinct requests, or a body-field key (`fieldPath`) pointing at a value that isn't actually unique per intent. Not a store or infra problem.                                                                                                                                                                        |
 | `concurrency`          | A duplicate found the key in progress and was rejected (`409` for HTTP, redelivery for messaging), or a `WAIT` caller timed out or found the key released. | **Expected at some baseline** under legitimate racing retries.    | Watch the *rate*, not raw occurrences. A rising trend suggests handlers are running slower than clients expect (tune `wait-timeout`), or a caller is retrying too aggressively before the first attempt could finish.                                                                                                                                                                 |
 | `fail_open`            | The store was unavailable and `onStoreFailure=OPEN` let the request through unprotected. | **Abnormal — store health incident.**                             | Page/alert. During this window, duplicate side effects are *not* being prevented. Check store connectivity/latency/capacity immediately; this is the metric that tells you protection is currently off.                                                                                                                                                                               |
-| `fail_closed`          | The store was unavailable and `onStoreFailure=CLOSED` rejected the request (`503` for HTTP; for messaging the listener isn't invoked and the delivery is redelivered or rejected). | **Abnormal — store health incident, with visible client impact.** | Page/alert, same root cause as `fail_open` (store outage) but here clients are seeing failures directly. Check store connectivity/latency/capacity; consider whether `OPEN` is more appropriate for this endpoint's risk profile.                                                                                                                                                     |
+| `fail_closed`          | The store was unavailable and `onStoreFailure=CLOSED` rejected the request (`503` for HTTP; for messaging the listener isn't invoked and the delivery is redelivered). | **Abnormal — store health incident, with visible client impact.** | Page/alert, same root cause as `fail_open` (store outage) but here clients are seeing failures directly. Check store connectivity/latency/capacity; consider whether `OPEN` is more appropriate for this endpoint's risk profile.                                                                                                                                                     |
 | `response_unavailable` | HTTP only. A duplicate found a completed record whose response can't be replayed (`409`, no `Retry-After`). | **Abnormal if sustained.** | The original response exceeded `idempotency.max-body-size` (raise the limit if these are legitimate responses), or the capture filter isn't in the filter chain (look for the `IdempotencyFilter is not in the filter chain` `WARN`). Retrying the same key can never succeed once this fires, so this is a signal to fix configuration, not to expect self-healing. |
 | `duplicate_skipped`    | Messaging only. A duplicate delivery of an already-processed key was acked and skipped without invoking the listener. | **Normal.** The messaging equivalent of `replay`. | None. A sustained *high* rate just means the broker is redelivering a lot (consumer restarts, missed acks). |
 
@@ -1505,4 +1509,4 @@ Postgres it still waits on the row lock for up to
 | Handler ran twice on Redis | `lock-ttl` is shorter than the handler (look for the `completion no-op` `WARN`), Redis lost the key (eviction), or Redis was down with `onStoreFailure = OPEN`. |
 | Every rejection is a `500` with no `Idempotency-Reject-Reason` | An application `@ControllerAdvice` with an `@ExceptionHandler(Exception.class)` runs before the library's and doesn't handle Spring's `ErrorResponseException`. Build it on `ResponseEntityExceptionHandler`, or handle `IdempotencyException` in it ([Error response bodies](#error-response-bodies)). |
 | `500` after a successful handler on Postgres | The commit failed, the effect was rolled back, and no `@ControllerAdvice` handled the cause, which the `ERROR` log shows. With JPA it is often a constraint violation flushed at commit: handle `DataIntegrityViolationException`. A retry re-executes ([6.4](#64-postgres)). |
-| Messages requeued in a tight loop (RabbitMQ), or dropped after a few quick retries (Kafka default error handler) | A delivery whose key is still in progress has no retry backoff longer than `lock-ttl` ([5.5](#55-shared-messaging-behavior)). |
+| Messages requeued in a tight loop (RabbitMQ), or dropped after a few quick retries (Kafka default error handler) | A delivery whose key is still in progress has no retry backoff longer than `lock-ttl`, or the store is down with `onStoreFailure = CLOSED` ([5.5](#55-shared-messaging-behavior)). |

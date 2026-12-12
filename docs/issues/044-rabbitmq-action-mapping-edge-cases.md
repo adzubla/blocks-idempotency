@@ -41,3 +41,12 @@ invoking the listener body.
 ## Blocked by
 
 043
+
+## Comments
+
+2026-12-12: `STORE_UNAVAILABLE` with `onStoreFailure=CLOSED` now **requeues** (an
+ordinary exception, like Kafka and JMS) instead of rejecting without requeue.
+`CLOSED` became the default, and a queue without a dead-letter exchange dropped the
+message during a store outage. What it gives up: the requeue has no delay, so it loops
+until the store recovers. An application whose retry relied on the reject now sets
+`default-requeue-rejected=false` on the container.

@@ -55,11 +55,9 @@ public interface MessageDelivery {
     /**
      * Terminal action when the store is unavailable and the resolved posture is {@code
      * onStoreFailure=CLOSED}: transient infrastructure trouble, not a poison message, so the
-     * listener is not invoked and the delivery is handed back to the broker. Kafka and JMS throw
-     * {@link IllegalStateException} (message left un-acked, so the container retries it or JMS rolls
-     * the session back); RabbitMQ throws {@code
-     * org.springframework.amqp.AmqpRejectAndDontRequeueException} (rejected without requeue, for
-     * the queue's own dead-letter/retry policy). Always throws — never returns normally.
+     * listener is not invoked and the delivery is handed back to the broker. Every broker throws
+     * {@link IllegalStateException}, leaving the message un-acked: the Kafka container retries it,
+     * RabbitMQ requeues it, and JMS rolls the session back. Always throws — never returns normally.
      */
     Object failClosed() throws Throwable;
 }
