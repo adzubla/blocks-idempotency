@@ -15,8 +15,7 @@ import java.security.Principal;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Proves the {@code idempotency.scope.principal-claim} wiring's bean-selection
- * contract: {@link DefaultPrincipalClaimResolver} by default, overridable by any
+ * Proves the principal resolver's bean-selection contract: {@link DefaultPrincipalClaimResolver} by default, overridable by any
  * user-registered {@link PrincipalClaimResolver} bean.
  */
 class PrincipalClaimResolverAutoConfigurationTest {
@@ -60,8 +59,8 @@ class PrincipalClaimResolverAutoConfigurationTest {
     /** A distinct implementation - not {@link DefaultPrincipalClaimResolver} - to prove identity, not just fallback behavior. */
     static class CustomPrincipalClaimResolver implements PrincipalClaimResolver {
         @Override
-        public String resolve(Principal principal, String claim) {
-            return "custom-" + claim;
+        public String resolve(Principal principal) {
+            return "custom";
         }
     }
 }

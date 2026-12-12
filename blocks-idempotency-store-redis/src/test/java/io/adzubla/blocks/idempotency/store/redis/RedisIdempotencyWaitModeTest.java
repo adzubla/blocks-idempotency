@@ -5,6 +5,7 @@ import io.adzubla.blocks.idempotency.annotation.Idempotent.OnStoreFailure;
 import io.adzubla.blocks.idempotency.annotation.Idempotent.WhenInProgress;
 import io.adzubla.blocks.idempotency.engine.EngineDecision;
 import io.adzubla.blocks.idempotency.engine.IdempotencyEngine;
+import io.adzubla.blocks.idempotency.metrics.NoOpIdempotencyMetrics;
 import io.adzubla.blocks.idempotency.model.CachedResponse;
 import io.adzubla.blocks.idempotency.model.EffectiveKey;
 import io.adzubla.blocks.idempotency.store.IdempotencyStore;
@@ -62,7 +63,7 @@ class RedisIdempotencyWaitModeTest {
         StringRedisTemplate redisTemplate = new StringRedisTemplate(connectionFactory);
         redisTemplate.afterPropertiesSet();
         RedisIdempotencyStore store = new RedisIdempotencyStore(redisTemplate, "idempotency-wait-test:");
-        IdempotencyEngine engine = new IdempotencyEngine(store);
+        IdempotencyEngine engine = new IdempotencyEngine(store, Duration.ofMillis(100), NoOpIdempotencyMetrics.INSTANCE);
         EffectiveKey key = new EffectiveKey("/orders", "POST", "", "wait-1");
         CachedResponse response = new CachedResponse(201, Map.of(), "{\"id\":1}".getBytes());
 

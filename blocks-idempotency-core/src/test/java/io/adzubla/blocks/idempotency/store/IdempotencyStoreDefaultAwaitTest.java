@@ -53,7 +53,7 @@ class IdempotencyStoreDefaultAwaitTest {
 
         long start = System.nanoTime();
         Optional<IdempotencyRecord> result =
-                ALREADY_COMPLETED.await(key, Duration.ofSeconds(10), Duration.ofSeconds(2), Duration.ZERO);
+                ALREADY_COMPLETED.await(key, Duration.ofSeconds(10), Duration.ofSeconds(2));
         long elapsedMillis = (System.nanoTime() - start) / 1_000_000;
 
         assertThat(result).get().extracting(IdempotencyRecord::isCompleted).isEqualTo(true);
@@ -69,7 +69,7 @@ class IdempotencyStoreDefaultAwaitTest {
         Thread.currentThread().interrupt();
         try {
             long start = System.nanoTime();
-            Optional<IdempotencyRecord> result = store.await(key, Duration.ofSeconds(30), Duration.ofSeconds(5), Duration.ZERO);
+            Optional<IdempotencyRecord> result = store.await(key, Duration.ofSeconds(30), Duration.ofSeconds(5));
             long elapsedMillis = (System.nanoTime() - start) / 1_000_000;
 
             assertThat(result).get().extracting(IdempotencyRecord::state).isEqualTo(RecordState.IN_PROGRESS);

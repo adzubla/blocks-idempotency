@@ -17,7 +17,7 @@ class HttpEffectiveKeyFactoryTest {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/orders");
         request.setUserPrincipal(() -> "user-1");
 
-        EffectiveKey key = HttpEffectiveKeyFactory.create(request, "key-1", true, "sub", DEFAULT_RESOLVER);
+        EffectiveKey key = HttpEffectiveKeyFactory.create(request, "key-1", true, DEFAULT_RESOLVER);
 
         assertThat(key).isEqualTo(new EffectiveKey("/orders", "POST", "user-1", "key-1"));
     }
@@ -26,7 +26,7 @@ class HttpEffectiveKeyFactoryTest {
     void fallsBackToSentinelPrincipalWhenUnauthenticated() {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/orders");
 
-        EffectiveKey key = HttpEffectiveKeyFactory.create(request, "key-1", true, "sub", DEFAULT_RESOLVER);
+        EffectiveKey key = HttpEffectiveKeyFactory.create(request, "key-1", true, DEFAULT_RESOLVER);
 
         assertThat(key.principal()).isEqualTo(EffectiveKey.NO_PRINCIPAL);
     }
@@ -36,39 +36,29 @@ class HttpEffectiveKeyFactoryTest {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/orders");
         request.setUserPrincipal(() -> "user-1");
 
-        EffectiveKey key = HttpEffectiveKeyFactory.create(request, "key-1", false, "sub", DEFAULT_RESOLVER);
+        EffectiveKey key = HttpEffectiveKeyFactory.create(request, "key-1", false, DEFAULT_RESOLVER);
 
         assertThat(key.principal()).isEqualTo(EffectiveKey.NO_PRINCIPAL);
-    }
-
-    @Test
-    void defaultResolverIgnoresClaimAndUsesGetName() {
-        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/orders");
-        request.setUserPrincipal(() -> "user-1");
-
-        EffectiveKey key = HttpEffectiveKeyFactory.create(request, "key-1", true, "email", DEFAULT_RESOLVER);
-
-        assertThat(key.principal()).isEqualTo("user-1");
     }
 
     @Test
     void customResolverValueIsUsedVerbatimAsThePrincipal() {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/orders");
         request.setUserPrincipal(() -> "user-1");
-        PrincipalClaimResolver resolver = (principal, claim) -> "resolved-" + claim;
+        PrincipalClaimResolver resolver = principal -> "resolved-" + principal.getName();
 
-        EffectiveKey key = HttpEffectiveKeyFactory.create(request, "key-1", true, "email", resolver);
+        EffectiveKey key = HttpEffectiveKeyFactory.create(request, "key-1", true, resolver);
 
-        assertThat(key.principal()).isEqualTo("resolved-email");
+        assertThat(key.principal()).isEqualTo("resolved-user-1");
     }
 
     @Test
     void resolverReturningNullFallsBackToGetName() {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/orders");
         request.setUserPrincipal(() -> "user-1");
-        PrincipalClaimResolver resolver = (principal, claim) -> null;
+        PrincipalClaimResolver resolver = principal -> null;
 
-        EffectiveKey key = HttpEffectiveKeyFactory.create(request, "key-1", true, "email", resolver);
+        EffectiveKey key = HttpEffectiveKeyFactory.create(request, "key-1", true, resolver);
 
         assertThat(key.principal()).isEqualTo("user-1");
     }

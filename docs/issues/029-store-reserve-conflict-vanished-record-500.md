@@ -60,3 +60,6 @@ bound does `reserve()` surface `StoreUnavailableException` so the
   `StoreUnavailableException` past `MAX_RESERVE_ATTEMPTS`. The former `@Disabled`
   repro is now enabled and split into retry-wins and keeps-racing cases for both
   stores; full store suites pass (`mvn test -pl blocks-idempotency-store-redis,blocks-idempotency-store-postgres -am`).
+- 2026-12-12 (issue 071) - Postgres no longer retries. It reads the record it lost to
+  even if that has just expired, and reports a deleted one as in progress, so the
+  caller retries. Redis keeps its retry loop.

@@ -67,7 +67,7 @@ class PostgresColumnLimitsTest {
 
     @AfterEach
     void cleanUp() {
-        store.abandonDanglingReservationForTests();
+        LeftoverReservation.rollBack(store);
     }
 
     @Test

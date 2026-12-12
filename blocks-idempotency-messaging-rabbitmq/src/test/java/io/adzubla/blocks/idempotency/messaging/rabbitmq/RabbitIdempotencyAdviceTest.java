@@ -54,8 +54,7 @@ class RabbitIdempotencyAdviceTest {
         properties.setDefaultStore(InMemoryIdempotencyStore.QUALIFIER);
         store = new InMemoryIdempotencyStore();
         IdempotencyEngineRegistry engineRegistry = new IdempotencyEngineRegistry(
-                Map.of(InMemoryIdempotencyStore.QUALIFIER, store), properties.getPollInterval(), properties.getPollJitter(),
-                NoOpIdempotencyMetrics.INSTANCE);
+                Map.of(InMemoryIdempotencyStore.QUALIFIER, store), properties.getPollInterval(), NoOpIdempotencyMetrics.INSTANCE);
         advice = new RabbitIdempotencyAdvice(engineRegistry, properties);
         invocations = new AtomicInteger();
     }

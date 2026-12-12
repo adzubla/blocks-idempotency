@@ -128,11 +128,13 @@ class AbstractMessagingListenerValidatorTest {
     }
 
     @Test
-    void aNonListenerIdempotentMethodIsIgnored() {
-        // Only methods carrying the broker's listener marker are validated - an @Idempotent
-        // method without @TestListener is not this validator's concern and must not fail startup,
-        // even when it is itself misconfigured (neither header nor fieldPath here).
-        runner.withUserConfiguration(NonListenerIdempotentBean.class).run(context -> assertThat(context).hasNotFailed());
+    void aNonListenerIdempotentMethodFailsStartup() {
+        // This validator doesn't claim a method without the broker's listener marker, so core's
+        // IdempotentPlacementValidator rejects it: nothing would intercept it.
+        runner.withUserConfiguration(NonListenerIdempotentBean.class).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).hasMessageContaining("@Idempotent has no effect here");
+        });
     }
 
     @Configuration(proxyBeanMethods = false)

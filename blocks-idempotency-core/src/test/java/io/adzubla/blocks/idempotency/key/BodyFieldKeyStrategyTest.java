@@ -72,15 +72,13 @@ class BodyFieldKeyStrategyTest {
     }
 
     @Test
-    void aFloatingPointKeyKeepsTheFormItHadWhenReadFromText() {
-        // Read from the raw text, a float key has always been coerced through a double.
-        assertThat(BodyFieldKeyStrategy.resolve(bytes("{\"orderId\":1.50}"), "$.orderId")).contains("1.5");
-        assertThat(BodyFieldKeyStrategy.resolve(bytes("{\"orderId\":1e3}"), "$.orderId")).contains("1000.0");
+    void aFloatingPointKeyKeepsItsDigits() {
+        assertThat(BodyFieldKeyStrategy.resolve(bytes("{\"orderId\":1.50}"), "$.orderId")).contains("1.50");
     }
 
     @Test
-    void aBodyThatIsNotStrictJsonIsStillReadLeniently() {
-        assertThat(BodyFieldKeyStrategy.resolve(bytes("{'orderId':'order-9'}"), "$.orderId")).contains("order-9");
+    void aBodyThatIsNotStrictJsonHasNoKey() {
+        assertThat(BodyFieldKeyStrategy.resolve(bytes("{'orderId':'order-9'}"), "$.orderId")).isEmpty();
     }
 
     @Test

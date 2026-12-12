@@ -387,22 +387,19 @@ endpoints, listeners, or callers never collides:
 
 The principal fold-in for HTTP is itself configurable:
 `idempotency.scope.principal-enabled` (default `true`) turns it on or off
-globally, and `idempotency.scope.principal-claim` (default `"sub"`) is an
-opaque value passed to a `PrincipalClaimResolver` bean you can register
-yourself if you want to scope by something other than
-`Principal#getName()` — for example a JWT claim:
+globally, and you can register a `PrincipalClaimResolver` bean to scope by
+something other than `Principal#getName()` — for example a JWT claim:
 
 ```java
 @Bean
 PrincipalClaimResolver principalClaimResolver() {
-    return (principal, claim) -> principal instanceof JwtAuthenticationToken jwt
-            ? jwt.getToken().getClaimAsString(claim)
+    return principal -> principal instanceof JwtAuthenticationToken jwt
+            ? jwt.getToken().getClaimAsString("tenant_user")
             : null; // null falls back to Principal#getName()
 }
 ```
 
-With no such bean registered, the default resolver ignores `claim` and
-always uses `Principal#getName()`.
+With no such bean registered, the principal is `Principal#getName()`.
 
 A request always produces exactly one effective key — the two strategies
 above are not stacked checks, and they feed the same underlying mechanism
@@ -554,16 +551,14 @@ settings specific to HTTP (`idempotency.scope.*`, `idempotency.replay.*`,
   and the record is completed or released with the asynchronous result.
   They are not supported with the Postgres store, and startup fails if one is
   configured (see [6.4 Postgres](#64-postgres)).
-- **Responses are buffered up to `idempotency.max-body-size`** (1MB by
-  default), since a replay needs the whole body. A response that outgrows it
-  can't be cached anyway, so it is sent on to the client as it is written
-  instead of being held in memory, and a duplicate gets `409
-  response_unavailable`. The exception is the Postgres store: there the whole
-  response stays buffered until the transaction commits, so a failed commit
-  can still be reported as an error instead of the handler's `2xx` ([6.4](#64-postgres)).
-  A streaming handler (`StreamingResponseBody`, `SseEmitter`) on an
-  `@Idempotent` endpoint reaches the client only once it finishes or has
-  produced more than `max-body-size`.
+- **Responses are buffered in full, whatever their size**, and sent once the
+  handler has finished and the key is completed, so a commit that fails can
+  still be reported as an error instead of the handler's `2xx`
+  ([6.4](#64-postgres)). A response over `idempotency.max-body-size` (1MB by
+  default) reaches the client but isn't cached, so a duplicate gets `409
+  response_unavailable`. A streaming handler (`StreamingResponseBody`,
+  `SseEmitter`) reaches the client only once it finishes: don't mark large
+  downloads or streams `@Idempotent`.
 
 **Status codes at a glance.** Every non-2xx response carries
 `Idempotency-Reject-Reason` — a closed vocabulary uniform across all
@@ -687,7 +682,8 @@ idempotency.kafka.dead-letter-suffix=.DLT
 
 A collision or invalid/missing key republishes the message to
 `<topic><dead-letter-suffix>` (default `.DLT`) via your application's
-`KafkaTemplate`, then acks/skips the original. The template bean is optional at
+`KafkaTemplate`, waits for the broker to accept it, then acks/skips the original.
+If the send fails, the delivery fails too, so the message isn't lost. The template bean is optional at
 startup but needed the first time a delivery has to be dead-lettered: without one,
 that delivery fails with `IllegalStateException` and goes through the container's
 error handling instead of being skipped. Duplicates, in-progress
@@ -836,6 +832,10 @@ HTTP behavior described in the [Web](#51-web) section:
 
   If you can't configure this and a duplicate is harmless, use `OPEN` on that
   listener.
+- **`@Transactional` on the listener commits before the key is completed**, on any
+  store, so a failed commit leaves the key free and the redelivery runs again. This
+  relies on the default transaction advice order
+  (`@EnableTransactionManagement(order = ...)`).
 - **The effective key has no principal.** Its scope is destination
   (topic/queue) + listener id + key value, since there's no HTTP-style
   authenticated principal in a message delivery.
@@ -1130,7 +1130,7 @@ assume:
 | **Side effect outside your database, needing a hard guarantee** (payment gateway, email) | Redis is best-effort. A Redis eviction, a handler that outlasts `lock-ttl`, or (with `onStoreFailure = OPEN`) a Redis outage lets a retry run the effect again. | Pass your own idempotency key to the downstream system as well. No store can make an external call exactly-once. |
 | **Exactly-once on Postgres, but the effect writes elsewhere** | The guarantee only covers writes made in the same database and transaction as the idempotency record. For an effect elsewhere, Postgres is no stronger than Redis. | Pick the store on other grounds (Redis doesn't hold a database connection for the whole handler) and pass your own key downstream. |
 | **Store outage** | With the default `onStoreFailure=CLOSED`, HTTP requests get a `503` and listeners don't run; messages can be lost unless the container retries or dead-letters them ([5.5](#55-shared-messaging-behavior)). With `OPEN`, handlers run unprotected, so duplicates are not prevented. | Keep `CLOSED` where a duplicate is worse than a `503`; set `OPEN` where it is harmless. |
-| **Large or streaming HTTP responses** | A response over `idempotency.max-body-size` (1MB) is not cached, so a duplicate gets `409 response_unavailable` instead of a replay. Up to that size the response is buffered before it is sent; on the Postgres store it is buffered in full. | Raise the limit, or don't mark such endpoints `@Idempotent`. |
+| **Large or streaming HTTP responses** | A response over `idempotency.max-body-size` (1MB) is not cached, so a duplicate gets `409 response_unavailable` instead of a replay. Every response is buffered in full before it is sent, whatever its size. | Don't mark such endpoints `@Idempotent`, or raise the limit if the response only needs to be replayable. |
 | **Request bodies over `idempotency.max-request-body-size`** (1MB) | Rejected with `413 request_too_large`, whichever key strategy you use. | Raise the limit, or send a smaller body. |
 | **Messaging: you want the original result replayed** | Messaging is dedupe-only. A duplicate is acked and skipped; nothing is cached or replayed. | Make the listener's effect observable elsewhere (a row, an event). |
 | **Messaging: `whenInProgress = WAIT`** | Rejected at startup. Only `REJECT` is supported. | Give in-progress deliveries a retry/backoff budget (see [5.5](#55-shared-messaging-behavior)). |
@@ -1139,6 +1139,7 @@ assume:
 | **Unauthenticated route with a body-field key** | Every anonymous caller shares one key space, so an ID can be probed from outside ([4.4](#44-choosing-an-idempotency-key)). | Use a header key, authenticate the route, or use unguessable IDs. |
 | **Postgres store under a retry storm** | Every in-flight request and every blocked duplicate holds a pooled connection ([6.4](#64-postgres)). | Size the pool for duplicates, keep `lock-timeout` short, prefer `REJECT`. |
 | **Class-level annotation** | `@Idempotent` is method-level only. | Annotate each handler method. |
+| **`@Idempotent` on anything but a controller handler or a listener method** (a service method, a `@KafkaHandler`, a method with two `@KafkaListener`s) | **Application startup fails**: the method would run unprotected. | Annotate the controller method, or a method with its own single listener annotation. |
 | **A key that must live longer than its TTL** | An expired key behaves as a brand-new one, and the operation runs again (default TTL 24h). | Raise `ttl` for that endpoint. |
 | **Using it as a distributed lock or ordering mechanism** | It deduplicates one key's operation. It doesn't serialize different keys or order operations. | Use a lock or a queue designed for that. |
 
@@ -1260,13 +1261,11 @@ annotation always wins.
 | `idempotency.default-when-in-progress` | `REJECT` | all | `REJECT` or `WAIT`. `DEFAULT` is not allowed here, and `WAIT` fails startup for messaging listeners. |
 | `idempotency.lock-ttl` | `30s` | all | How long a reservation is held before an abandoned one is treated as gone. Set it above your slowest handler ([6.3](#63-redis)). |
 | `idempotency.wait-timeout` | `5s` | HTTP | How long a `WAIT` duplicate blocks for the first request's result before getting `409 timeout`. |
-| `idempotency.poll-interval` | `100ms` | HTTP | Delay between `WAIT` polls, for stores without a native blocking wait. Postgres ignores it. |
-| `idempotency.poll-jitter` | `50ms` | HTTP | Random extra delay added to each poll, up to this much. Postgres ignores it. |
-| `idempotency.max-body-size` | `1MB` | HTTP | A response over this size is not cached, so a duplicate gets `409 response_unavailable`. It is also the most of a response that is held in memory: a larger one is streamed to the client (except on the Postgres store, which buffers the whole response until it commits). |
+| `idempotency.poll-interval` | `100ms` | HTTP | Delay between `WAIT` polls, plus up to 50ms of random jitter, for stores without a native blocking wait. Postgres ignores it. |
+| `idempotency.max-body-size` | `1MB` | HTTP | A response over this size is not cached, so a duplicate gets `409 response_unavailable`. It doesn't limit memory: the whole response is buffered either way. |
 | `idempotency.max-request-body-size` | `1MB` | HTTP | A request body over this size is rejected with `413 request_too_large` while buffering. |
 | `idempotency.key.max-length` | `255` | all | Longest accepted raw key. A longer key, or one outside the fixed charset `[A-Za-z0-9_.:-]`, is rejected (`400 key_invalid` / dead-lettered). |
 | `idempotency.scope.principal-enabled` | `true` | HTTP | Include the authenticated principal in the effective key. |
-| `idempotency.scope.principal-claim` | `sub` | HTTP | Passed unchanged to the `PrincipalClaimResolver` bean. The default resolver ignores it and uses `Principal#getName()`. |
 | `idempotency.replay.header-name` | `Idempotency-Replayed` | HTTP | Header that flags a replayed response. |
 | `idempotency.replay.header-denylist` | `Date,Set-Cookie,traceparent,tracestate,X-Trace-Id` | HTTP | Headers not reproduced on a replay. Also applied to records stored before the list changed. `Set-Cookie` is never replayed, even if you remove it from this list. |
 | `idempotency.metrics.enabled` | `true` | all | Record the `idempotency.outcomes` counter ([10](#10-observability)). Needs a `MeterRegistry` bean. |
@@ -1329,28 +1328,11 @@ whether the request came in over HTTP, Kafka, RabbitMQ, or JMS.
 One counter, `idempotency.outcomes`, dimensioned by an `outcome` tag rather
 than seven separate counter names — sum or group by `outcome` in your
 dashboard/alerting rule of choice. It's also tagged with `route` and
-`handler` (the same identity that appears in the logs — request path and
-HTTP method for web, destination and listener id for messaging), so you can
+`handler` (the mapping's path pattern, such as `/orders/{id}`, and the HTTP
+method for web; destination and listener id for messaging), so you can
 attribute an outcome to a specific endpoint or listener instead of only seeing
 an application-wide total. The raw key value itself is never a tag, since it is
 unbounded.
-
-**Watch the `route` tag on HTTP endpoints with path variables.** `route` is the
-actual request path, so `@PostMapping("/orders/{id}")` produces one series per
-distinct id (`/orders/42`, `/orders/43`, ...). Endpoints with fixed paths, and
-messaging destinations, are bounded. If you have path variables, collapse them
-with a Micrometer `MeterFilter`:
-
-```java
-@Bean
-MeterFilter idempotencyRouteCardinality() {
-    return MeterFilter.replaceTagValues("route",
-            route -> route.replaceAll("/\\d+", "/{id}"));   // adapt to your paths
-}
-```
-
-(A `MeterFilter` applies to every meter with a `route` tag. To limit it to
-this counter, check `id.getName()` in a custom `MeterFilter` instead.)
 
 | `outcome` tag          | Fires when                                                                               | Normal or abnormal?                                               | Operator response                                                                                                                                                                                                                                                                                                                                                                     |
 |------------------------|------------------------------------------------------------------------------------------|-------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -1434,12 +1416,10 @@ trip for Redis, a rollback for Postgres.
 ### 11.3. Memory in the application
 
 A protected request holds its body (up to `max-request-body-size`) and its
-response (up to `max-body-size`) in memory, plus the copies made while caching
-it and, briefly, the parsed JSON body ([11.1](#111-cost-per-protected-call)).
-A response larger than `max-body-size` is streamed to the client instead,
-except on the Postgres store, which keeps the whole response until it commits
-([5.1](#51-web)). Don't put `@Idempotent` on large downloads behind the
-Postgres store.
+whole response, whatever its size, in memory, plus the copies made while
+caching it and, briefly, the parsed JSON body
+([11.1](#111-cost-per-protected-call)). Don't put `@Idempotent` on large
+downloads ([5.1](#51-web)).
 
 ### 11.4. Store size
 
@@ -1495,8 +1475,8 @@ Postgres it still waits on the row lock for up to
 
 | Symptom | Likely cause |
 |---------|--------------|
-| Application fails to start naming an `@Idempotent` handler | Both or neither of `header`/`fieldPath`, an invalid `ttl`, no store set or a `store` with no matching bean, `WAIT` on a messaging listener, a listener without a `ConsumerRecord`/`Message` parameter, or an async handler on the Postgres store. |
-| Every call executes the handler, with no errors | The transport module (`web` or a messaging module) is missing from the classpath, so `@Idempotent` is ignored; check the startup log for `Idempotency configuration valid: N @Idempotent endpoint(s) validated`. Or the caller sends no key and the handler has `keyRequired = false`, or the store is down and the handler has `onStoreFailure = OPEN` (`fail_open` metric, `WARN` logs). A missing store module fails startup instead. |
+| Application fails to start naming an `@Idempotent` handler | Both or neither of `header`/`fieldPath`, an invalid `ttl`, no store set or a `store` with no matching bean, `WAIT` on a messaging listener, a listener without a `ConsumerRecord`/`Message` parameter, or an async handler on the Postgres store. If the message says `@Idempotent has no effect here`, the method is not a controller handler or a listener method, or its messaging module is missing from the classpath. |
+| Every call executes the handler, with no errors | The `web` module is missing from the classpath, so `@Idempotent` on a controller is ignored; check the startup log for `Idempotency configuration valid: N @Idempotent endpoint(s) validated`. Or the caller sends no key and the handler has `keyRequired = false`, or the store is down and the handler has `onStoreFailure = OPEN` (`fail_open` metric, `WARN` logs). A missing store module fails startup instead. |
 | Retries are not recognized as retries | The client generates a new key on each attempt, or the key comes from a field that differs between attempts. |
 | `422 collision` on a legitimate retry | The body or query string changed between attempts (including a timestamp inside the body), or a `fieldPath` value isn't unique per intent. |
 | `409 response_unavailable` | The response was over `idempotency.max-body-size`, or the capture filter isn't in the filter chain (`WARN` in the log). Not retryable. |

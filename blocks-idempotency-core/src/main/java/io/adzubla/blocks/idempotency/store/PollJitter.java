@@ -15,12 +15,14 @@ import java.util.concurrent.ThreadLocalRandom;
  */
 final class PollJitter {
 
+    private static final int MAX_JITTER_MILLIS = 50;
+
     private PollJitter() {
     }
 
     /** @return {@code false} if interrupted (the interrupt status is re-set), {@code true} otherwise */
-    static boolean sleep(Duration pollInterval, Duration pollJitter, Duration cap) {
-        long jitterMillis = pollJitter.toMillis() > 0 ? ThreadLocalRandom.current().nextLong(pollJitter.toMillis() + 1) : 0;
+    static boolean sleep(Duration pollInterval, Duration cap) {
+        long jitterMillis = ThreadLocalRandom.current().nextLong(MAX_JITTER_MILLIS + 1);
         long delayMillis = Math.min(pollInterval.toMillis() + jitterMillis, cap.toMillis());
         try {
             Thread.sleep(delayMillis);

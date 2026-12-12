@@ -58,7 +58,7 @@ class AbstractMessagingIdempotencyAdviceTest {
         properties.setDefaultStore(InMemoryIdempotencyStore.QUALIFIER);
         store = new InMemoryIdempotencyStore();
         engineRegistry = new IdempotencyEngineRegistry(Map.of(InMemoryIdempotencyStore.QUALIFIER, store),
-                properties.getPollInterval(), properties.getPollJitter(), NoOpIdempotencyMetrics.INSTANCE);
+                properties.getPollInterval(), NoOpIdempotencyMetrics.INSTANCE);
         advice = new TestAdvice(engineRegistry, properties);
         invocations = new AtomicInteger();
     }
@@ -85,7 +85,7 @@ class AbstractMessagingIdempotencyAdviceTest {
         // "response can't be replayed" error.
         IdempotencyMetrics metrics = mock(IdempotencyMetrics.class);
         advice = new TestAdvice(new IdempotencyEngineRegistry(Map.of(InMemoryIdempotencyStore.QUALIFIER, store),
-                properties.getPollInterval(), properties.getPollJitter(), metrics), properties);
+                properties.getPollInterval(), metrics), properties);
 
         advice.handle(joinPointFor(delivery("key-skip", "{}"), "onMessage"));
         advice.handle(joinPointFor(delivery("key-skip", "{}"), "onMessage"));

@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.kafka.annotation.KafkaHandler;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 
@@ -61,6 +62,23 @@ class KafkaIdempotentListenerValidatorTest {
                     assertThat(context).hasFailed();
                     assertThat(context.getStartupFailure()).hasMessageContaining("default-when-in-progress").hasMessageContaining("DEFAULT");
                 });
+    }
+
+    @Test
+    void idempotentOnAKafkaHandlerFailsStartup() {
+        runner.withUserConfiguration(ClassLevelListener.class).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).hasMessageContaining("@Idempotent has no effect here");
+        });
+    }
+
+    @Test
+    void idempotentOnAMethodWithTwoKafkaListenersFailsStartup() {
+        // The advice matches a single @KafkaListener on the method, not the container of a repeated one.
+        runner.withUserConfiguration(TwoListeners.class).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).hasMessageContaining("@Idempotent has no effect here");
+        });
     }
 
     @Test
@@ -205,6 +223,24 @@ class KafkaIdempotentListenerValidatorTest {
     static class ValidListener {
         @Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER)
         @KafkaListener(id = "valid", topics = "orders")
+        void onMessage(ConsumerRecord<String, String> record) {
+        }
+    }
+
+    @Component
+    @KafkaListener(id = "class-level", topics = "orders")
+    static class ClassLevelListener {
+        @Idempotent(header = "Idempotency-Key")
+        @KafkaHandler
+        void onMessage(ConsumerRecord<String, String> record) {
+        }
+    }
+
+    @Component
+    static class TwoListeners {
+        @Idempotent(header = "Idempotency-Key")
+        @KafkaListener(id = "first", topics = "orders")
+        @KafkaListener(id = "second", topics = "returns")
         void onMessage(ConsumerRecord<String, String> record) {
         }
     }

@@ -29,6 +29,7 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.util.ContentCachingResponseWrapper;
 import org.springframework.web.util.WebUtils;
 
@@ -40,6 +41,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
 
@@ -138,14 +140,14 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
         }
 
         EffectiveKey key = HttpEffectiveKeyFactory.create(request, rawKey.get(), properties.getScope().isPrincipalEnabled(),
-                properties.getScope().getPrincipalClaim(), principalClaimResolver);
+                principalClaimResolver);
         // The fingerprint's target is the route plus the canonical query; the
         // effective key's route stays the bare path.
         String fingerprintTarget = key.route() + canonicalQuery(request);
         String fingerprint = Fingerprint.sha256(fingerprintTarget, key.handler(), body);
 
         IdempotencyEngine engine = engineRegistry.engine(policy.store());
-        EngineDecision decision = engine.before(key, fingerprint, properties.getLockTtl(), policy.onStoreFailure(),
+        EngineDecision decision = engine.before(key, routePattern(request), fingerprint, properties.getLockTtl(), policy.onStoreFailure(),
                 policy.whenInProgress(), properties.getWaitTimeout());
 
         if (decision instanceof EngineDecision.Replay replay) {
@@ -181,14 +183,9 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
         if (decision instanceof EngineDecision.Proceed proceed) {
             CapturingHttpServletResponse capturing = WebUtils.getNativeResponse(response, CapturingHttpServletResponse.class);
             if (capturing != null) {
-                // Buffer only what could be cached; a larger body streams through. A store that
-                // commits the effect in complete() keeps the whole body, so a rolled-back effect
-                // can still replace it with an error.
-                capturing.startCapture(engine.commitsEffect() ? Long.MAX_VALUE : properties.getMaxBodySize().toBytes());
+                capturing.startCapture();
             }
-            if (engine.commitsEffect()) {
-                rolledBackEffectResponder.beforeHandler(request, response);
-            }
+            rolledBackEffectResponder.beforeHandler(request, response);
             request.setAttribute(ATTR_EFFECTIVE_KEY, key);
             request.setAttribute(ATTR_POLICY, policy);
             request.setAttribute(ATTR_FENCE_TOKEN, proceed.fenceToken());
@@ -344,6 +341,11 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
             }
         });
         return form.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** The mapping's path pattern ({@code /orders/{id}}), for metrics: the actual path would be one series per id. */
+    private static String routePattern(HttpServletRequest request) {
+        return Objects.toString(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE), "unknown");
     }
 
     private Idempotent idempotentAnnotation(Object handler) {

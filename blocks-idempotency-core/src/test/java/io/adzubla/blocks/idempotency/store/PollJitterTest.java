@@ -11,15 +11,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PollJitterTest {
 
     @Test
-    void delayVariesWithinTheConfiguredJitterRangeAndNeverUndershootsPollInterval() {
+    void delayVariesAndNeverUndershootsPollInterval() {
         Duration pollInterval = Duration.ofMillis(10);
-        Duration pollJitter = Duration.ofMillis(20);
-        Duration cap = pollInterval.plus(pollJitter).plusMillis(1);
+        Duration cap = pollInterval.plusMillis(60);
 
         Set<Long> observedDelaysMillis = new HashSet<>();
         for (int i = 0; i < 20; i++) {
             long start = System.nanoTime();
-            PollJitter.sleep(pollInterval, pollJitter, cap);
+            PollJitter.sleep(pollInterval, cap);
             long elapsedMillis = (System.nanoTime() - start) / 1_000_000;
             observedDelaysMillis.add(elapsedMillis);
             assertThat(elapsedMillis).isGreaterThanOrEqualTo(pollInterval.toMillis());
@@ -32,11 +31,10 @@ class PollJitterTest {
     @Test
     void neverSleepsPastTheGivenCap() {
         Duration pollInterval = Duration.ofMillis(200);
-        Duration pollJitter = Duration.ofMillis(200);
         Duration cap = Duration.ofMillis(30);
 
         long start = System.nanoTime();
-        PollJitter.sleep(pollInterval, pollJitter, cap);
+        PollJitter.sleep(pollInterval, cap);
         long elapsedMillis = (System.nanoTime() - start) / 1_000_000;
 
         assertThat(elapsedMillis).isLessThan(cap.toMillis() + 20);

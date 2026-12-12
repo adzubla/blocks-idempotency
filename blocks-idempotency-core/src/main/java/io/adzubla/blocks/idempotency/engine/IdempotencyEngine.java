@@ -32,53 +32,19 @@ public class IdempotencyEngine {
 
     private static final Logger log = LoggerFactory.getLogger(IdempotencyEngine.class);
 
-    private static final Duration DEFAULT_POLL_INTERVAL = Duration.ofMillis(100);
-    private static final Duration DEFAULT_POLL_JITTER = Duration.ofMillis(50);
-
     private final IdempotencyStore store;
     private final Duration pollInterval;
-    private final Duration pollJitter;
     private final IdempotencyMetrics metrics;
 
-    /** Engine with the default WAIT polling (100 ms plus up to 50 ms jitter) and no metrics. */
-    public IdempotencyEngine(IdempotencyStore store) {
-        this(store, DEFAULT_POLL_INTERVAL, DEFAULT_POLL_JITTER, NoOpIdempotencyMetrics.INSTANCE);
-    }
-
-    /** Engine with the default WAIT polling (100 ms plus up to 50 ms jitter) that records outcomes to {@code metrics}. */
-    public IdempotencyEngine(IdempotencyStore store, IdempotencyMetrics metrics) {
-        this(store, DEFAULT_POLL_INTERVAL, DEFAULT_POLL_JITTER, metrics);
-    }
-
     /**
-     * Engine with custom WAIT polling and no metrics.
-     *
      * @param store        the store holding reservations and cached responses
-     * @param pollInterval base delay between WAIT-mode polls (ADR 0002: "~100ms")
-     * @param pollJitter   extra random delay added to each poll, up to this much (ADR 0002: "with jitter")
-     */
-    public IdempotencyEngine(IdempotencyStore store, Duration pollInterval, Duration pollJitter) {
-        this(store, pollInterval, pollJitter, NoOpIdempotencyMetrics.INSTANCE);
-    }
-
-    /**
-     * Engine with custom WAIT polling that records outcomes to {@code metrics}.
-     *
-     * @param store        the store holding reservations and cached responses
-     * @param pollInterval base delay between WAIT-mode polls
-     * @param pollJitter   extra random delay added to each poll, up to this much
+     * @param pollInterval base delay between WAIT-mode polls; each adds a small random jitter (ADR 0002)
      * @param metrics      receives one outcome per decision made by {@link #before}
      */
-    public IdempotencyEngine(IdempotencyStore store, Duration pollInterval, Duration pollJitter, IdempotencyMetrics metrics) {
+    public IdempotencyEngine(IdempotencyStore store, Duration pollInterval, IdempotencyMetrics metrics) {
         this.store = store;
         this.pollInterval = pollInterval;
-        this.pollJitter = pollJitter;
         this.metrics = metrics;
-    }
-
-    /** @return whether this engine's store commits the effect in {@code complete} (see {@link IdempotencyStore#commitsEffect()}) */
-    public boolean commitsEffect() {
-        return store.commitsEffect();
     }
 
     /**
@@ -99,11 +65,22 @@ public class IdempotencyEngine {
      */
     public EngineDecision before(EffectiveKey key, String fingerprint, Duration lockTtl, OnStoreFailure onStoreFailure,
             WhenInProgress whenInProgress, Duration waitTimeout) {
+        return before(key, key.route(), fingerprint, lockTtl, onStoreFailure, whenInProgress, waitTimeout);
+    }
+
+    /**
+     * Same as {@link #before(EffectiveKey, String, Duration, OnStoreFailure, WhenInProgress, Duration)}, for a key
+     * whose route has too many values for a metric tag, such as a request path with path variables.
+     *
+     * @param metricRoute the {@code route} outcomes are recorded under, such as the path pattern
+     */
+    public EngineDecision before(EffectiveKey key, String metricRoute, String fingerprint, Duration lockTtl,
+            OnStoreFailure onStoreFailure, WhenInProgress whenInProgress, Duration waitTimeout) {
         ReservationResult result;
         try {
             result = store.reserve(key, fingerprint, lockTtl);
         } catch (StoreUnavailableException e) {
-            return applyStoreFailurePosture(key, onStoreFailure, e);
+            return applyStoreFailurePosture(key, metricRoute, onStoreFailure, e);
         }
         if (result.outcome() == ReservationResult.Outcome.RESERVED) {
             log.debug("Idempotency key reserved: {} {} key={}", key.route(), key.handler(), key.value());
@@ -112,18 +89,18 @@ public class IdempotencyEngine {
 
         IdempotencyRecord existing = result.existing().orElseThrow();
         if (!existing.fingerprint().equals(fingerprint)) {
-            return collision(key);
+            return collision(key, metricRoute);
         }
         if (existing.isCompleted()) {
-            return decisionForCompleted(key, existing.response());
+            return decisionForCompleted(key, metricRoute, existing.response());
         }
 
         // IN_PROGRESS with the same fingerprint: a concurrent duplicate.
         if (whenInProgress == WhenInProgress.WAIT) {
-            return waitForCompletion(key, lockTtl, waitTimeout, onStoreFailure);
+            return waitForCompletion(key, metricRoute, lockTtl, waitTimeout, onStoreFailure);
         }
         // Default whenInProgress=REJECT - immediate 409, no thread held.
-        return reject(key, RejectReason.IN_PROGRESS, lockTtl);
+        return reject(key, metricRoute, RejectReason.IN_PROGRESS, lockTtl);
     }
 
     /**
@@ -131,28 +108,28 @@ public class IdempotencyEngine {
      * translates its outcome. Thread-holding by design (ADR 0002) - the
      * waiter never executes the effect itself (no self-promotion).
      */
-    private EngineDecision waitForCompletion(EffectiveKey key, Duration lockTtl, Duration waitTimeout, OnStoreFailure onStoreFailure) {
+    private EngineDecision waitForCompletion(EffectiveKey key, String metricRoute, Duration lockTtl, Duration waitTimeout, OnStoreFailure onStoreFailure) {
         Optional<IdempotencyRecord> result;
         try {
-            result = store.await(key, waitTimeout, pollInterval, pollJitter);
+            result = store.await(key, waitTimeout, pollInterval);
         } catch (StoreUnavailableException e) {
-            return applyStoreFailurePosture(key, onStoreFailure, e);
+            return applyStoreFailurePosture(key, metricRoute, onStoreFailure, e);
         }
         if (result.isEmpty()) {
             // The primary failed (error releases the key) or its lock
             // expired (crash) - either way, the key is gone.
-            return reject(key, RejectReason.RELEASED, lockTtl);
+            return reject(key, metricRoute, RejectReason.RELEASED, lockTtl);
         }
         IdempotencyRecord record = result.get();
         if (record.isCompleted()) {
-            return decisionForCompleted(key, record.response());
+            return decisionForCompleted(key, metricRoute, record.response());
         }
         // Still in-progress once waitTimeout ran out, or the wait was
         // interrupted (the interrupt status stays set for the caller) - give up.
         if (Thread.currentThread().isInterrupted()) {
             log.debug("WAIT interrupted before the key resolved: {} {} key={}", key.route(), key.handler(), key.value());
         }
-        return reject(key, RejectReason.TIMEOUT, lockTtl);
+        return reject(key, metricRoute, RejectReason.TIMEOUT, lockTtl);
     }
 
     /**
@@ -166,42 +143,42 @@ public class IdempotencyEngine {
      * capture filter missing from the chain - see {@link CachedResponse}),
      * surfaced as a non-retryable 409.
      */
-    private EngineDecision decisionForCompleted(EffectiveKey key, CachedResponse response) {
+    private EngineDecision decisionForCompleted(EffectiveKey key, String metricRoute, CachedResponse response) {
         if (response != null && response.hasBody()) {
             log.debug("Replaying cached response for idempotency key: {} {} key={}", key.route(), key.handler(), key.value());
-            metrics.recordReplay(key.route(), key.handler());
+            metrics.recordReplay(metricRoute, key.handler());
             return new EngineDecision.Replay(response);
         }
         if (response != null && response.isEmpty()) {
             log.debug("Duplicate of an already-processed key, skipping: {} {} key={}", key.route(), key.handler(), key.value());
-            metrics.recordDuplicateSkipped(key.route(), key.handler());
+            metrics.recordDuplicateSkipped(metricRoute, key.handler());
             return new EngineDecision.AlreadyProcessed();
         }
         log.debug("Idempotency response unavailable (not replayable): {} {} key={}", key.route(), key.handler(), key.value());
-        metrics.recordResponseUnavailable(key.route(), key.handler());
+        metrics.recordResponseUnavailable(metricRoute, key.handler());
         return new EngineDecision.Unavailable();
     }
 
-    private EngineDecision collision(EffectiveKey key) {
+    private EngineDecision collision(EffectiveKey key, String metricRoute) {
         log.debug("Idempotency collision (fingerprint mismatch): {} {} key={}", key.route(), key.handler(), key.value());
-        metrics.recordCollision(key.route(), key.handler());
+        metrics.recordCollision(metricRoute, key.handler());
         return new EngineDecision.Collision();
     }
 
-    private EngineDecision reject(EffectiveKey key, RejectReason reason, Duration retryAfter) {
+    private EngineDecision reject(EffectiveKey key, String metricRoute, RejectReason reason, Duration retryAfter) {
         log.debug("Rejecting concurrent duplicate: {} {} key={} reason={}", key.route(), key.handler(), key.value(), reason.wireValue());
-        metrics.recordConcurrency(key.route(), key.handler());
+        metrics.recordConcurrency(metricRoute, key.handler());
         return new EngineDecision.Reject(reason, retryAfter);
     }
 
-    private EngineDecision applyStoreFailurePosture(EffectiveKey key, OnStoreFailure onStoreFailure, StoreUnavailableException cause) {
+    private EngineDecision applyStoreFailurePosture(EffectiveKey key, String metricRoute, OnStoreFailure onStoreFailure, StoreUnavailableException cause) {
         if (onStoreFailure == OnStoreFailure.CLOSED) {
             log.warn("Idempotency store unavailable for {} {} - failing closed (503)", key.route(), key.handler(), cause);
-            metrics.recordFailClosed(key.route(), key.handler());
+            metrics.recordFailClosed(metricRoute, key.handler());
             return new EngineDecision.FailClosed();
         }
         log.warn("Idempotency store unavailable for {} {} - failing open (unprotected)", key.route(), key.handler(), cause);
-        metrics.recordFailOpen(key.route(), key.handler());
+        metrics.recordFailOpen(metricRoute, key.handler());
         return new EngineDecision.ProceedUnprotected();
     }
 

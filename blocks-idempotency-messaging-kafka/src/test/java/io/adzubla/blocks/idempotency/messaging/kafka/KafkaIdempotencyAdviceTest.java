@@ -27,6 +27,7 @@ import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -34,6 +35,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -63,9 +65,9 @@ class KafkaIdempotencyAdviceTest {
         properties.setDefaultStore(InMemoryIdempotencyStore.QUALIFIER);
         store = new InMemoryIdempotencyStore();
         IdempotencyEngineRegistry engineRegistry = new IdempotencyEngineRegistry(
-                Map.of(InMemoryIdempotencyStore.QUALIFIER, store), properties.getPollInterval(), properties.getPollJitter(),
-                NoOpIdempotencyMetrics.INSTANCE);
+                Map.of(InMemoryIdempotencyStore.QUALIFIER, store), properties.getPollInterval(), NoOpIdempotencyMetrics.INSTANCE);
         deadLetterTemplate = mock(KafkaTemplate.class);
+        when(deadLetterTemplate.send(any(ProducerRecord.class))).thenReturn(CompletableFuture.completedFuture(null));
         KafkaDeadLetterPublisher deadLetterPublisher = new KafkaDeadLetterPublisher(deadLetterTemplate, ".DLT");
         advice = new KafkaIdempotencyAdvice(engineRegistry, properties, deadLetterPublisher);
         invocations = new AtomicInteger();
@@ -132,6 +134,18 @@ class KafkaIdempotencyAdviceTest {
                 && "record-key".equals(record.key())
                 && "{\"amount\":20}".equals(record.value())
                 && "key-collision".equals(new String(record.headers().lastHeader(HEADER).value(), StandardCharsets.UTF_8))));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aFailedDeadLetterSendFailsTheDeliveryInsteadOfAckingIt() throws Throwable {
+        RuntimeException brokerDown = new RuntimeException("broker down");
+        when(deadLetterTemplate.send(any(ProducerRecord.class))).thenReturn(CompletableFuture.failedFuture(brokerDown));
+
+        assertThatThrownBy(() -> advice.aroundIdempotentListener(joinPointFor("not a valid key!", "{}")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("orders.DLT")
+                .hasCause(brokerDown);
     }
 
     @Test

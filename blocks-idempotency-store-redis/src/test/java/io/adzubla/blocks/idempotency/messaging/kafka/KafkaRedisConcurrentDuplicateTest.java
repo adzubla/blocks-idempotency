@@ -81,7 +81,7 @@ class KafkaRedisConcurrentDuplicateTest {
         IdempotencyProperties properties = new IdempotencyProperties();
         properties.setDefaultStore(RedisIdempotencyStore.QUALIFIER);
         IdempotencyEngineRegistry engineRegistry = new IdempotencyEngineRegistry(Map.of(RedisIdempotencyStore.QUALIFIER, store),
-                properties.getPollInterval(), properties.getPollJitter(), NoOpIdempotencyMetrics.INSTANCE);
+                properties.getPollInterval(), NoOpIdempotencyMetrics.INSTANCE);
         @SuppressWarnings("unchecked")
         KafkaTemplate<Object, Object> deadLetterTemplate = mock(KafkaTemplate.class);
         KafkaIdempotencyAdvice advice = new KafkaIdempotencyAdvice(engineRegistry, properties,

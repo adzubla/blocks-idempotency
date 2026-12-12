@@ -25,8 +25,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code reserve()} leaves its transaction open and thread-bound, relying on
  * {@code complete()}/{@code release()} to resolve it. If a reservation is ever
  * left unresolved on a pooled thread (an async/thread-hopping handler, or a
- * path where the interceptor never ran), the next {@code reserve()} for a
- * different key on that thread must not join it - otherwise completing the
+ * path where the interceptor never ran), the next {@code reserve()}
+ * on that thread must not join it - otherwise completing the
  * fresh reservation would commit the dangling one as a side effect, leaking a
  * committed {@code IN_PROGRESS} row that blocks genuine retries until it
  * expires. The store rolls the dangling reservation back instead.
@@ -61,7 +61,7 @@ class PostgresDanglingReservationScopeTest {
     @AfterEach
     void cleanUpDanglingReservation() {
         // Force-abandon anything the scenario left bound to this test thread.
-        store.abandonDanglingReservationForTests();
+        LeftoverReservation.rollBack(store);
     }
 
     @Test
@@ -100,17 +100,19 @@ class PostgresDanglingReservationScopeTest {
     }
 
     @Test
-    void aNestedReservationOfTheSameKeyStillJoinsTheOpenOne() {
+    void aDanglingReservationOfTheSameKeyIsRolledBackToo() {
         store = new PostgresIdempotencyStore(new JdbcTemplate(dataSource), transactionManager, Duration.ofSeconds(2));
         EffectiveKey key = new EffectiveKey("/orders", "POST", "", "same-E");
-        String token = store.reserve(key, "fpE", Duration.ofSeconds(30)).fenceToken().orElseThrow();
+        String danglingToken = store.reserve(key, "fpE", Duration.ofSeconds(30)).fenceToken().orElseThrow();
 
-        // Same key on the same thread is not treated as a leak: it sees its own in-progress record...
-        assertThat(store.reserve(key, "fpE", Duration.ofSeconds(30)).outcome())
-                .isEqualTo(ReservationResult.Outcome.EXISTS);
+        ReservationResult retry = store.reserve(key, "fpE", Duration.ofSeconds(30));
+        assertThat(retry.outcome()).isEqualTo(ReservationResult.Outcome.RESERVED);
 
-        // ...and the original reservation is still the one that completes.
-        store.complete(key, token, new CachedResponse(201, Map.of(), "{}".getBytes()), Duration.ofHours(24));
+        // The rolled-back reservation can no longer complete the key; the new one can.
+        CachedResponse response = new CachedResponse(201, Map.of(), "{}".getBytes());
+        store.complete(key, danglingToken, response, Duration.ofHours(24));
+        assertThat(store.find(key).orElseThrow().isCompleted()).isFalse();
+        store.complete(key, retry.fenceToken().orElseThrow(), response, Duration.ofHours(24));
         assertThat(store.find(key).orElseThrow().isCompleted()).isTrue();
     }
 }

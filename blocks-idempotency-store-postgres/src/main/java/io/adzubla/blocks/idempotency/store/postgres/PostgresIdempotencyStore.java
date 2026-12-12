@@ -129,11 +129,14 @@ public class PostgresIdempotencyStore implements IdempotencyStore {
             FROM previous CROSS JOIN (SELECT count(*) AS won FROM reservation) attempt
             """;
 
-    private static final String SELECT_RECORD = """
+    /** Includes an expired record: {@link #reserve} reads the one it just lost to, which may expire in between. */
+    private static final String SELECT_ANY_RECORD = """
             SELECT fingerprint, response_status, response_headers, response_body
             FROM idempotency_record
-            WHERE route = ? AND handler = ? AND principal = ? AND idempotency_key = ? AND expires_at > clock_timestamp()
+            WHERE route = ? AND handler = ? AND principal = ? AND idempotency_key = ?
             """;
+
+    private static final String SELECT_LIVE_RECORD = SELECT_ANY_RECORD + " AND expires_at > clock_timestamp()";
 
     private static final String COMPLETE = """
             UPDATE idempotency_record
@@ -164,19 +167,6 @@ public class PostgresIdempotencyStore implements IdempotencyStore {
     private static final String SQLSTATE_LOCK_NOT_AVAILABLE = "55P03";
 
     /**
-     * Bounded retries for the boundary race where the reservation upsert loses
-     * the conflict (the row wasn't stale enough to supersede) yet the row is
-     * already expired to read - {@code clock_timestamp()} advanced between the
-     * upsert's {@code expires_at < clock_timestamp()} check and {@code
-     * SELECT_RECORD}'s {@code expires_at > clock_timestamp()} filter. A retry's
-     * later {@code clock_timestamp()} can now supersede the stale row. If it
-     * keeps racing past this bound, {@code reserve} surfaces {@link
-     * StoreUnavailableException} so the {@code onStoreFailure} posture applies
-     * rather than leaking a raw 500.
-     */
-    private static final int MAX_RESERVE_ATTEMPTS = 8;
-
-    /**
      * Serializes the cached response headers. A private mapper with default settings, not the
      * application's {@code ObjectMapper}: this JSON is the store's own persisted format, so the
      * application's Jackson configuration (default typing, mixins, naming) must not change it.
@@ -197,7 +187,7 @@ public class PostgresIdempotencyStore implements IdempotencyStore {
 
     @Override
     public ReservationResult reserve(EffectiveKey key, String fingerprint, Duration lockTtl) {
-        abandonLeakedScope(key);
+        rollBackLeftoverReservation();
         TransactionStatus status;
         try {
             status = transactionManager.getTransaction(new DefaultTransactionDefinition());
@@ -208,31 +198,20 @@ public class PostgresIdempotencyStore implements IdempotencyStore {
         try {
             Object[] args = concat(new Object[] {lockTimeout.toMillis() + "ms"}, keyArgs(key),
                     new Object[] {fingerprint, fenceToken, toPgInterval(lockTtl)});
-            for (int attempt = 0; attempt < MAX_RESERVE_ATTEMPTS; attempt++) {
-                // One round trip; the caller's lock_timeout is already back in
-                // effect when this returns (see RESERVE).
-                boolean won = jdbc.queryForObject(RESERVE, (rs, rowNum) -> rs.getLong("won"), args) > 0;
-                if (won) {
-                    bindScope(status, key, fenceToken);
-                    return ReservationResult.reserved(fenceToken);
-                }
-
-                // Lost the conflict: either a genuinely different, still-valid
-                // record exists, or (nested call on a thread with an already-open
-                // scope) it's our own not-yet-superseded reservation.
-                Optional<IdempotencyRecord> existing = findRecord(key);
-                if (existing.isPresent()) {
-                    transactionManager.commit(status);
-                    return ReservationResult.exists(existing.get());
-                }
-                // Boundary race: lost the conflict, yet the row is already
-                // expired to read. clock_timestamp() advances on the retry, so
-                // the stale row can now be superseded rather than throwing.
+            // One round trip; the caller's lock_timeout is already back in
+            // effect when this returns (see RESERVE).
+            boolean won = jdbc.queryForObject(RESERVE, (rs, rowNum) -> rs.getLong("won"), args) > 0;
+            if (won) {
+                scope.set(new ReservationScope(status, key, fenceToken));
+                return ReservationResult.reserved(fenceToken);
             }
-            // Still racing past the retry bound - surface as unavailable so the
-            // posture applies (rolled back by the catch below), never a raw 500.
-            throw new StoreUnavailableException(
-                    "reservation for " + key + " kept racing (lost the conflict but the record vanished on every retry)");
+            // Lost to a record that was live a moment ago. It may have expired since (read it
+            // anyway) or been deleted by a purge job (report it as in progress, so a retry
+            // reserves the key).
+            IdempotencyRecord existing = jdbc.query(SELECT_ANY_RECORD, this::mapRecord, keyArgs(key)).stream().findFirst()
+                    .orElseGet(() -> new IdempotencyRecord(RecordState.IN_PROGRESS, fingerprint, null));
+            transactionManager.commit(status);
+            return ReservationResult.exists(existing);
         } catch (RuntimeException e) {
             if (isLockTimeout(e)) {
                 // Gave up waiting on the row's lock before its owner committed
@@ -274,12 +253,6 @@ public class PostgresIdempotencyStore implements IdempotencyStore {
         return false;
     }
 
-    /** {@code true}: {@link #complete} commits the transaction the handler's writes ran in. */
-    @Override
-    public boolean commitsEffect() {
-        return true;
-    }
-
     @Override
     public Optional<IdempotencyRecord> find(EffectiveKey key) {
         try {
@@ -293,9 +266,8 @@ public class PostgresIdempotencyStore implements IdempotencyStore {
      * Overrides the polling default with a real blocking wait (ADR 0001/0002):
      * {@link #TRY_LOCK} blocks on the same conflict the primary's open
      * transaction holds, and unblocks the instant it commits or rolls back -
-     * not on the next {@code pollInterval} tick. {@code pollInterval}/{@code
-     * pollJitter} are unused here; native blocking replaces the poll cadence
-     * entirely.
+     * not on the next {@code pollInterval} tick. {@code pollInterval} is
+     * unused here; native blocking replaces the poll cadence entirely.
      *
      * <p>Deliberately never keeps ownership, matching {@code
      * IdempotencyEngine}'s WAIT-mode contract (no self-promotion): if {@code
@@ -304,7 +276,7 @@ public class PostgresIdempotencyStore implements IdempotencyStore {
      * Optional.empty()} rather than racing to claim it.
      */
     @Override
-    public Optional<IdempotencyRecord> await(EffectiveKey key, Duration waitTimeout, Duration pollInterval, Duration pollJitter) {
+    public Optional<IdempotencyRecord> await(EffectiveKey key, Duration waitTimeout, Duration pollInterval) {
         // Monotonic, like IdempotencyStore's default: a stepping wall clock
         // must not cut the wait short or stretch it.
         long deadline = System.nanoTime() + waitTimeout.toNanos();
@@ -435,67 +407,26 @@ public class PostgresIdempotencyStore implements IdempotencyStore {
     }
 
     /**
-     * Test-only escape hatch: rolls back and clears a reservation left
-     * dangling on the current thread because a test never called {@code
-     * complete}/{@code release} (simulating a crash - the one thing
-     * {@code Thread.sleep} in the shared contract test suite can't
-     * literally reproduce, since it doesn't close the connection). Production
-     * code resolves via {@link #complete}/{@link #release}, driven by
-     * {@code IdempotencyInterceptor#afterCompletion}; a reservation that
-     * escapes that anyway is rolled back by the next {@code reserve()} on
-     * the thread (see {@link #abandonLeakedScope}).
+     * Rolls back a reservation still bound to this thread when a new {@code reserve()}
+     * begins. {@code complete()}/{@code release()} always resolve a reservation before its
+     * thread serves anything else, so a leftover one means neither ran - an async or
+     * thread-hopping handler, or a path where the interceptor never ran. Joining its
+     * transaction would let this reservation's {@code complete()} commit it as a side
+     * effect; rolling it back frees its key and returns its connection to the pool.
      */
-    void abandonDanglingReservationForTests() {
-        ReservationScope current = scope.get();
-        if (current != null) {
-            transactionManager.rollback(current.status());
-            scope.remove();
-        }
-    }
-
-    /**
-     * Records the outer, commit/rollback-owning {@link TransactionStatus} for
-     * the reservation now held by this thread, alongside its key and the fence
-     * token that currently owns it. A nested {@code reserve()} call for the
-     * same key (the contract test's same-thread self-supersede case) must not
-     * replace the outer status with its own merely-participating one - only
-     * the token moves.
-     */
-    private void bindScope(TransactionStatus status, EffectiveKey key, String fenceToken) {
-        ReservationScope existing = scope.get();
-        scope.set(existing == null ? new ReservationScope(status, key, fenceToken) : new ReservationScope(existing.status(), key, fenceToken));
-    }
-
-    /**
-     * Rolls back a reservation for a <em>different</em> key still bound to this
-     * thread when a new {@code reserve()} begins. In the supported
-     * synchronous model {@code complete()}/{@code release()} always resolve a
-     * reservation before its thread serves anything else, so a leftover scope
-     * for another key means one was never resolved - an async or thread-hopping
-     * handler, or a path where the interceptor never ran. Joining it would let
-     * this reservation's {@code complete()} commit the leaked one as a side
-     * effect, leaving a committed {@code IN_PROGRESS} row that blocks genuine
-     * retries until it expires. Rolling it back instead frees its key, returns
-     * its connection to the pool, and starts this reservation in a fresh
-     * transaction.
-     *
-     * <p>A leftover scope for the <em>same</em> key is left alone: that is the
-     * nested same-thread re-reservation the shared contract suite exercises
-     * (a repeat reservation, or superseding one's own expired reservation).
-     */
-    private void abandonLeakedScope(EffectiveKey key) {
-        ReservationScope leaked = scope.get();
-        if (leaked == null || leaked.key().equals(key)) {
+    private void rollBackLeftoverReservation() {
+        ReservationScope leftover = scope.get();
+        if (leftover == null) {
             return;
         }
         log.warn("Rolling back an unresolved Postgres idempotency reservation left on this thread for {} "
-                + "(complete/release never ran - is an async handler or a custom caller using this store?)", leaked.key());
+                + "(complete/release never ran - is an async handler or a custom caller using this store?)", leftover.key());
         scope.remove();
-        safeRollback(leaked.status());
+        safeRollback(leftover.status());
     }
 
     private Optional<IdempotencyRecord> findRecord(EffectiveKey key) {
-        return jdbc.query(SELECT_RECORD, this::mapRecord, keyArgs(key)).stream().findFirst();
+        return jdbc.query(SELECT_LIVE_RECORD, this::mapRecord, keyArgs(key)).stream().findFirst();
     }
 
     /** Column sizes of the effective-key columns in {@code V1__idempotency_record.sql}. */

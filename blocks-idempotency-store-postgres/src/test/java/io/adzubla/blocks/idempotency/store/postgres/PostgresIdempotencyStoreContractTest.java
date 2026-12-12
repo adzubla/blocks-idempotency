@@ -57,7 +57,7 @@ class PostgresIdempotencyStoreContractTest extends IdempotencyStoreContractTest 
 
     @AfterEach
     void cleanUpDanglingReservation() {
-        store.abandonDanglingReservationForTests();
+        LeftoverReservation.rollBack(store);
     }
 
     @Override

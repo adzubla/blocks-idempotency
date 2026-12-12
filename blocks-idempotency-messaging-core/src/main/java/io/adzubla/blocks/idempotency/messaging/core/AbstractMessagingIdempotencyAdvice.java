@@ -18,6 +18,8 @@ import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.reflect.MethodSignature;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 
 import java.lang.reflect.Method;
 import java.util.Optional;
@@ -45,7 +47,13 @@ import java.util.Optional;
  * {@link RejectReason#TIMEOUT} (WAIT-only outcomes) aren't expected to reach
  * this advice - a stray occurrence falls through to the catch-all thrown
  * exception below rather than being silently ack-skipped.
+ *
+ * <p>Ordered just outside {@code @Transactional} (whose default order is the lowest
+ * precedence), so a transaction on the listener itself commits before the key is
+ * completed. The other way round, a failed commit would leave the key completed and
+ * the redelivery would be skipped as a duplicate, losing the message.
  */
+@Order(Ordered.LOWEST_PRECEDENCE - 1)
 public abstract class AbstractMessagingIdempotencyAdvice {
 
     private static final Logger log = LoggerFactory.getLogger(AbstractMessagingIdempotencyAdvice.class);

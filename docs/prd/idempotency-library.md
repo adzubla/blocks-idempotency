@@ -243,7 +243,7 @@ ON CONFLICT (http_method, path, principal, idempotency_key) DO NOTHING;
 inheritable defaults (`default-store`, `default-ttl`, `default-on-store-failure`,
 `default-when-in-progress`), concurrency internals (`lock-ttl`, `wait-timeout`),
 key policy (`key.max-length`; charset is fixed, not configurable), scope
-(`scope.principal-enabled`, `scope.principal-claim`), replay (`replay.header-name`,
+(`scope.principal-enabled`, plus a `PrincipalClaimResolver` bean), replay (`replay.header-name`,
 `replay.header-denylist` with `Set-Cookie` always forced), `response.max-body-size`,
 `metrics.enabled`, and per-store namespaces (`store.redis.*`, `store.postgres.*`).
 There is no `key-required` global default by design.

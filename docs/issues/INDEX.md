@@ -178,3 +178,9 @@ against the code here. 069 implements
 |---|-------|------|-----------|
 | [069](069-commit-failure-bypasses-exception-handlers.md) | Postgres commit failure (incl. JPA flush) answers an empty 500 instead of the application's error | AFK | — |
 | [070](070-replay-duplicates-current-response-headers.md) | Replay duplicates headers already on the response: breaks CORS, two `X-Trace-Id` | AFK | — |
+
+## Batch 11 — review against the design decisions (2026-12-12)
+
+| # | Slice | Type | Blocked by |
+|---|-------|------|-----------|
+| [071](071-design-decisions-review.md) | Review against the design decisions: silent gaps and over-built parts | AFK | — |

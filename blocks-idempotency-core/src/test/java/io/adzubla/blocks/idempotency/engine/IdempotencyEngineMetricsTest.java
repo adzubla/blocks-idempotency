@@ -31,7 +31,7 @@ class IdempotencyEngineMetricsTest {
 
     private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
     private final InMemoryIdempotencyStore store = new InMemoryIdempotencyStore();
-    private final IdempotencyEngine engine = new IdempotencyEngine(store, new MicrometerIdempotencyMetrics(registry));
+    private final IdempotencyEngine engine = new IdempotencyEngine(store, Duration.ofMillis(100), new MicrometerIdempotencyMetrics(registry));
     private final Duration lockTtl = Duration.ofSeconds(30);
     private final Duration responseTtl = Duration.ofHours(24);
     private final Duration waitTimeout = Duration.ofSeconds(5);
@@ -76,13 +76,23 @@ class IdempotencyEngineMetricsTest {
         // sites (immediate REJECT, WAIT-timeout, key-gone), not just the
         // immediate one covered above.
         IdempotencyEngine waitEngine = new IdempotencyEngine(
-                store, Duration.ofMillis(15), Duration.ofMillis(5), new MicrometerIdempotencyMetrics(registry));
+                store, Duration.ofMillis(15), new MicrometerIdempotencyMetrics(registry));
         EffectiveKey key = new EffectiveKey("/orders", "POST", "", "key-4");
         engine.before(key, "fp", lockTtl, openPosture, rejectMode, waitTimeout);
 
         waitEngine.before(key, "fp", lockTtl, openPosture, WhenInProgress.WAIT, Duration.ofMillis(80));
 
         assertThat(counterValue("concurrency")).isEqualTo(1.0);
+    }
+
+    @Test
+    void theRouteTagIsTheGivenMetricRouteAndNotTheKeysRoute() {
+        EffectiveKey key = new EffectiveKey("/orders/42/items", "POST", "", "key-route");
+        engine.before(key, "/orders/{id}/items", "fp", lockTtl, openPosture, rejectMode, waitTimeout);
+        engine.before(key, "/orders/{id}/items", "fp", lockTtl, openPosture, rejectMode, waitTimeout);
+
+        assertThat(registry.getMeters()).extracting(meter -> meter.getId().getTag("route"))
+                .containsOnly("/orders/{id}/items");
     }
 
     @Test

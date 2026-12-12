@@ -64,8 +64,7 @@ class JmsIdempotencyAdviceTest {
         properties.setDefaultStore(InMemoryIdempotencyStore.QUALIFIER);
         store = new InMemoryIdempotencyStore();
         IdempotencyEngineRegistry engineRegistry = new IdempotencyEngineRegistry(
-                Map.of(InMemoryIdempotencyStore.QUALIFIER, store), properties.getPollInterval(), properties.getPollJitter(),
-                NoOpIdempotencyMetrics.INSTANCE);
+                Map.of(InMemoryIdempotencyStore.QUALIFIER, store), properties.getPollInterval(), NoOpIdempotencyMetrics.INSTANCE);
         deadLetterTemplate = mock(JmsTemplate.class);
         JmsDeadLetterPublisher deadLetterPublisher = new JmsDeadLetterPublisher(deadLetterTemplate, ".DLQ");
         advice = new JmsIdempotencyAdvice(engineRegistry, properties, deadLetterPublisher);

@@ -196,11 +196,6 @@ class CommitFailureEndToEndTest {
         private volatile RuntimeException failure;
 
         @Override
-        public boolean commitsEffect() {
-            return true;
-        }
-
-        @Override
         public void complete(EffectiveKey key, String fenceToken, CachedResponse response, Duration responseTtl) {
             if (failure != null) {
                 release(key, fenceToken);

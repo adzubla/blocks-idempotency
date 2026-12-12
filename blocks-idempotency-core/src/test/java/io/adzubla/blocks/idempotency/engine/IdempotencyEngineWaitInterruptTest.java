@@ -2,6 +2,7 @@ package io.adzubla.blocks.idempotency.engine;
 
 import io.adzubla.blocks.idempotency.annotation.Idempotent.OnStoreFailure;
 import io.adzubla.blocks.idempotency.annotation.Idempotent.WhenInProgress;
+import io.adzubla.blocks.idempotency.metrics.NoOpIdempotencyMetrics;
 import io.adzubla.blocks.idempotency.model.EffectiveKey;
 import io.adzubla.blocks.idempotency.store.InMemoryIdempotencyStore;
 import org.junit.jupiter.api.Test;
@@ -31,7 +32,7 @@ class IdempotencyEngineWaitInterruptTest {
         // A primary holds the key IN_PROGRESS, so a same-fingerprint duplicate
         // takes the WAIT path rather than proceeding or colliding.
         store.reserve(key, "fp", lockTtl);
-        IdempotencyEngine engine = new IdempotencyEngine(store, Duration.ofSeconds(5), Duration.ZERO);
+        IdempotencyEngine engine = new IdempotencyEngine(store, Duration.ofSeconds(5), NoOpIdempotencyMetrics.INSTANCE);
 
         Thread.currentThread().interrupt();
         try {

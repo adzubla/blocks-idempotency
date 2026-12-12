@@ -107,3 +107,6 @@ same load-bearing-ordering technique the store modules already use via
   validated before the body is read at all. Both stay in the web module: the
   query string and the request body are HTTP concepts, so the transport-neutral
   core is unchanged apart from the new `RejectReason` and the property.
+
+**Update (2026-12-12, issue 071):** `EffectiveKeyFactory` only forwarded to the
+`EffectiveKey` constructor and is gone; each adapter's own factory calls the constructor.

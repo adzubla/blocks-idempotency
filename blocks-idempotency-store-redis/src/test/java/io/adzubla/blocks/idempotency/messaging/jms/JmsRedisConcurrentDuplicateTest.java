@@ -84,7 +84,7 @@ class JmsRedisConcurrentDuplicateTest {
         IdempotencyProperties properties = new IdempotencyProperties();
         properties.setDefaultStore(RedisIdempotencyStore.QUALIFIER);
         IdempotencyEngineRegistry engineRegistry = new IdempotencyEngineRegistry(Map.of(RedisIdempotencyStore.QUALIFIER, store),
-                properties.getPollInterval(), properties.getPollJitter(), NoOpIdempotencyMetrics.INSTANCE);
+                properties.getPollInterval(), NoOpIdempotencyMetrics.INSTANCE);
         JmsTemplate deadLetterTemplate = mock(JmsTemplate.class);
         JmsIdempotencyAdvice advice = new JmsIdempotencyAdvice(engineRegistry, properties,
                 new JmsDeadLetterPublisher(deadLetterTemplate, ".DLQ"));

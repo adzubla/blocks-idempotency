@@ -28,12 +28,6 @@ import java.nio.charset.StandardCharsets;
  */
 public class CachedBodyHttpServletRequest extends HttpServletRequestWrapper {
 
-    /**
-     * The largest array the JVM reliably allocates. A body this size or larger can't be
-     * buffered at all, so it's rejected whatever {@code maxBytes} is configured to.
-     */
-    private static final int MAX_BUFFERABLE_BYTES = Integer.MAX_VALUE - 8;
-
     private byte[] body;
 
     public CachedBodyHttpServletRequest(HttpServletRequest request) {
@@ -54,14 +48,14 @@ public class CachedBodyHttpServletRequest extends HttpServletRequestWrapper {
                 throw new IdempotencyRequestTooLargeException();
             }
             // One byte past the limit is enough to know the body is too large.
-            int readLimit = (int) Math.min(maxBytes + 1, MAX_BUFFERABLE_BYTES);
+            int readLimit = (int) Math.min(maxBytes + 1, Integer.MAX_VALUE);
             byte[] read;
             try {
                 read = super.getInputStream().readNBytes(readLimit);
             } catch (IOException e) {
                 throw new UncheckedIOException("failed to buffer the request body", e);
             }
-            if (read.length > maxBytes || read.length == MAX_BUFFERABLE_BYTES) {
+            if (read.length > maxBytes) {
                 throw new IdempotencyRequestTooLargeException();
             }
             body = read;

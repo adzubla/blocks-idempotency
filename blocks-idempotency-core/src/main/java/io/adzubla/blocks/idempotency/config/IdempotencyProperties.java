@@ -44,9 +44,6 @@ public class IdempotencyProperties {
      */
     private Duration pollInterval = Duration.ofMillis(100);
 
-    /** Extra random delay added to each poll, up to this much (ADR 0002: "with jitter"). */
-    private Duration pollJitter = Duration.ofMillis(50);
-
     private final Key key = new Key();
     private final Scope scope = new Scope();
     private final Replay replay = new Replay();
@@ -74,20 +71,8 @@ public class IdempotencyProperties {
     public static class Scope {
         private boolean principalEnabled = true;
 
-        /**
-         * Passed through verbatim to the active {@link
-         * io.adzubla.blocks.idempotency.key.PrincipalClaimResolver} bean; otherwise
-         * inert. The default resolver ({@link
-         * io.adzubla.blocks.idempotency.key.DefaultPrincipalClaimResolver}) ignores
-         * it and always scopes by {@code Principal#getName()} - register a custom
-         * {@code PrincipalClaimResolver} bean to act on it (e.g. to pull a JWT claim).
-         */
-        private String principalClaim = "sub";
-
         public boolean isPrincipalEnabled() { return principalEnabled; }
         public void setPrincipalEnabled(boolean principalEnabled) { this.principalEnabled = principalEnabled; }
-        public String getPrincipalClaim() { return principalClaim; }
-        public void setPrincipalClaim(String principalClaim) { this.principalClaim = principalClaim; }
     }
 
     public static class Replay {
@@ -123,8 +108,6 @@ public class IdempotencyProperties {
     public void setWaitTimeout(Duration waitTimeout) { this.waitTimeout = waitTimeout; }
     public Duration getPollInterval() { return pollInterval; }
     public void setPollInterval(Duration pollInterval) { this.pollInterval = pollInterval; }
-    public Duration getPollJitter() { return pollJitter; }
-    public void setPollJitter(Duration pollJitter) { this.pollJitter = pollJitter; }
     public DataSize getMaxBodySize() { return maxBodySize; }
     public void setMaxBodySize(DataSize maxBodySize) { this.maxBodySize = maxBodySize; }
     public DataSize getMaxRequestBodySize() { return maxRequestBodySize; }

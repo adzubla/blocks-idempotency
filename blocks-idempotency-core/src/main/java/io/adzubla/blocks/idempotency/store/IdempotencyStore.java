@@ -42,21 +42,6 @@ public interface IdempotencyStore {
     }
 
     /**
-     * Whether {@link #complete} commits the effect itself, so it can still fail with
-     * {@link EffectRolledBackException} after the handler has returned. When it can, the
-     * HTTP response must stay buffered until {@code complete} returns, whatever its size,
-     * so that a rolled-back effect can be reported as a {@code 500} rather than the 2xx
-     * the handler produced. Otherwise a response too large to cache is streamed to the
-     * client instead of being held in memory. {@code false} by default; {@code true} for
-     * Postgres.
-     *
-     * @return whether {@code complete} commits the effect
-     */
-    default boolean commitsEffect() {
-        return false;
-    }
-
-    /**
      * Look up the current record, if any.
      *
      * @param key the effective key
@@ -96,15 +81,15 @@ public interface IdempotencyStore {
      * record if {@code waitTimeout} elapses first - the caller tells "timed
      * out" from "released" apart by whether the {@link Optional} is present.
      *
-     * <p>The default polls via {@link #find} at {@code pollInterval} (plus up
-     * to {@code pollJitter}) - the core model from ADR 0002 - checking once
+     * <p>The default polls via {@link #find} at {@code pollInterval} (plus a
+     * small random jitter) - the core model from ADR 0002 - checking once
      * before the first sleep, so an already-terminal key returns immediately.
      * A thread interrupt ends the default's wait early, like an elapsed {@code
      * waitTimeout}: the last record observed is returned (still in progress),
      * and the thread's interrupt status is left set for the caller. Stores
      * with a native blocking primitive (Postgres's row lock) may override
      * with their own mechanism instead, ignoring {@code
-     * pollInterval}/{@code pollJitter}; that wait is a blocking JDBC call
+     * pollInterval}; that wait is a blocking JDBC call
      * bounded by the remaining {@code waitTimeout}, which an interrupt does
      * not cut short.
      *
@@ -118,10 +103,9 @@ public interface IdempotencyStore {
      * @param key         the effective key to wait on
      * @param waitTimeout longest to wait for a terminal state
      * @param pollInterval base delay between polls (ignored by stores that block natively)
-     * @param pollJitter  extra random delay added to each poll, up to this much
      * @return the completed record, the still-in-progress record on timeout, or empty if released or expired
      */
-    default Optional<IdempotencyRecord> await(EffectiveKey key, Duration waitTimeout, Duration pollInterval, Duration pollJitter) {
+    default Optional<IdempotencyRecord> await(EffectiveKey key, Duration waitTimeout, Duration pollInterval) {
         long deadline = System.nanoTime() + waitTimeout.toNanos();
         Optional<IdempotencyRecord> current = find(key);
         while (current.isPresent() && !current.get().isCompleted()) {
@@ -129,7 +113,7 @@ public interface IdempotencyStore {
             if (remainingNanos <= 0) {
                 break;
             }
-            if (!PollJitter.sleep(pollInterval, pollJitter, Duration.ofNanos(remainingNanos))) {
+            if (!PollJitter.sleep(pollInterval, Duration.ofNanos(remainingNanos))) {
                 // Interrupted: stop waiting without touching the store again
                 // (a client may refuse I/O on an interrupted thread).
                 break;

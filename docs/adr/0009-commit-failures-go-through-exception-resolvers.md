@@ -83,6 +83,9 @@ This uses only Spring MVC API and adds nothing to the library's public API.
   filter adds them again after a reset. Spring Security's are the notable case: it
   writes them once per response. That is already so today, and accepted, rather than
   maintaining a list of headers to preserve.
+- Every response is buffered in full on every store, so there is one rule instead of
+  one per store (2026-12-12, issue 071). A large response on Redis is held in memory
+  even though it won't be cached.
 - `complete()` also wraps failures of the store's own `UPDATE`, so the application's
   advice sees those too.
 

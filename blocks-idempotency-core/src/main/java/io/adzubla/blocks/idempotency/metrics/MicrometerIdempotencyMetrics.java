@@ -11,10 +11,9 @@ import io.micrometer.core.instrument.MeterRegistry;
  * {@value #TAG_HANDLER} so an outcome can be attributed to a specific
  * endpoint/listener, not just the aggregate. {@code handler}
  * is bounded by the number of {@code @Idempotent} methods, and {@code route}
- * by the number of distinct destinations or fixed request paths - but {@code
- * route} is the actual request path for HTTP, so an endpoint with path
- * variables yields one series per distinct path unless a {@code MeterFilter}
- * collapses it. Neither grows with the raw key value, which is never tagged.
+ * by the number of distinct destinations or request mappings - for
+ * HTTP, the mapping's path pattern ({@code /orders/{id}}), not the actual path.
+ * Neither grows with the raw key value, which is never tagged.
  *
  * <p>Counters are looked up (not pre-built) on every call: {@code
  * Counter.builder(...).register(registry)} is a get-or-create against the

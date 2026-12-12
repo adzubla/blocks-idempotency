@@ -32,3 +32,5 @@ production class no longer carries test-only surface area.
 ## Comments
 
 - Filed from a code-smell review of the codebase (Divergent Change).
+- 2026-12-12 (issue 071) - `abandonDanglingReservationForTests()` is gone after all: the
+  next `reserve()` on a thread rolls back whatever was left on it, which is all the tests need.

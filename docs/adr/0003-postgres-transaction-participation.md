@@ -195,7 +195,6 @@ capture.
   reservation is ever left unresolved on a pooled thread anyway, a later `reserve()`
   for a *different* key on that thread would join its still-open transaction, and
   completing the new reservation would commit the leaked one. The thread-local
-  scope now records its key; `reserve()` rolls back a leftover scope for another
-  key (logging `WARN`) before opening its own transaction. A leftover scope for the
-  *same* key is still joined - the nested same-thread re-reservation the contract
-  suite relies on.
+  scope now records its key; `reserve()` rolls back a leftover scope
+  (logging `WARN`) before opening its own transaction. Since 2026-12-12 (issue 071)
+  that includes one for the *same* key, which used to be joined.

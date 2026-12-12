@@ -25,9 +25,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * A response over {@code max-body-size} on a store that doesn't commit the effect
- * is streamed to the client rather than buffered in full, reaches the client
- * intact, and is completed without a body, so a duplicate gets {@code
+ * A response over {@code max-body-size} reaches the client intact and is completed without a body, so a duplicate gets {@code
  * response_unavailable}.
  */
 @SpringBootTest(

@@ -6,6 +6,7 @@ import io.adzubla.blocks.idempotency.key.PrincipalClaimResolver;
 import io.adzubla.blocks.idempotency.metrics.IdempotencyMetrics;
 import io.adzubla.blocks.idempotency.metrics.MicrometerIdempotencyMetrics;
 import io.adzubla.blocks.idempotency.metrics.NoOpIdempotencyMetrics;
+import io.adzubla.blocks.idempotency.startup.IdempotentPlacementValidator;
 import io.adzubla.blocks.idempotency.store.IdempotencyStore;
 import io.adzubla.blocks.idempotency.store.IdempotencyStoreQualifiers;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -65,8 +66,12 @@ public class IdempotencyAutoConfiguration {
     @Bean
     public IdempotencyEngineRegistry idempotencyEngineRegistry(ConfigurableListableBeanFactory beanFactory, IdempotencyProperties properties,
             IdempotencyMetrics metrics) {
-        return new IdempotencyEngineRegistry(IdempotencyStoreQualifiers.byQualifier(beanFactory), properties.getPollInterval(),
-                properties.getPollJitter(), metrics);
+        return new IdempotencyEngineRegistry(IdempotencyStoreQualifiers.byQualifier(beanFactory), properties.getPollInterval(), metrics);
+    }
+
+    @Bean
+    public IdempotentPlacementValidator idempotentPlacementValidator(ConfigurableListableBeanFactory beanFactory) {
+        return new IdempotentPlacementValidator(beanFactory);
     }
 
     @Bean

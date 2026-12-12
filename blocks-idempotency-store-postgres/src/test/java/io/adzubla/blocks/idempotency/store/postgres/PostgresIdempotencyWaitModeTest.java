@@ -6,6 +6,7 @@ import io.adzubla.blocks.idempotency.annotation.Idempotent.WhenInProgress;
 import io.adzubla.blocks.idempotency.engine.EngineDecision;
 import io.adzubla.blocks.idempotency.engine.IdempotencyEngine;
 import io.adzubla.blocks.idempotency.engine.RejectReason;
+import io.adzubla.blocks.idempotency.metrics.NoOpIdempotencyMetrics;
 import io.adzubla.blocks.idempotency.model.CachedResponse;
 import io.adzubla.blocks.idempotency.model.EffectiveKey;
 import org.junit.jupiter.api.AfterAll;
@@ -87,14 +88,14 @@ class PostgresIdempotencyWaitModeTest {
     void setUp() {
         primaryStore = new PostgresIdempotencyStore(new JdbcTemplate(dataSource), transactionManager, LOCK_TTL);
         waiterStore = new PostgresIdempotencyStore(new JdbcTemplate(dataSource), transactionManager, WAITER_RESERVE_LOCK_TIMEOUT);
-        primaryEngine = new IdempotencyEngine(primaryStore);
-        waiterEngine = new IdempotencyEngine(waiterStore, IMPLAUSIBLY_LONG_POLL_INTERVAL, Duration.ZERO);
+        primaryEngine = new IdempotencyEngine(primaryStore, Duration.ofMillis(100), NoOpIdempotencyMetrics.INSTANCE);
+        waiterEngine = new IdempotencyEngine(waiterStore, IMPLAUSIBLY_LONG_POLL_INTERVAL, NoOpIdempotencyMetrics.INSTANCE);
     }
 
     @AfterEach
     void cleanUpDanglingReservations() {
-        primaryStore.abandonDanglingReservationForTests();
-        waiterStore.abandonDanglingReservationForTests();
+        LeftoverReservation.rollBack(primaryStore);
+        LeftoverReservation.rollBack(waiterStore);
     }
 
     @Test

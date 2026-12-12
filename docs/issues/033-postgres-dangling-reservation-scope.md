@@ -73,3 +73,4 @@ deferred. Candidate hardening (for triage):
   reclaimed by the next `reserve()` on that thread, so non-idempotent work that
   runs there first still joins it. Since 064, async handlers on Postgres are
   rejected at startup, so the trigger is out of contract.
+- 2026-12-12 (issue 071) - A leftover reservation for the same key is now rolled back too.

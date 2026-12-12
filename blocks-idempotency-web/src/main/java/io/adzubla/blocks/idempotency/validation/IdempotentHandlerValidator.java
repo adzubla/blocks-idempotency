@@ -2,13 +2,13 @@ package io.adzubla.blocks.idempotency.validation;
 
 import io.adzubla.blocks.idempotency.annotation.Idempotent;
 import io.adzubla.blocks.idempotency.config.IdempotencyProperties;
+import io.adzubla.blocks.idempotency.startup.IdempotentAnnotationChecks;
 import io.adzubla.blocks.idempotency.store.IdempotencyStore;
 import io.adzubla.blocks.idempotency.store.IdempotencyStoreQualifiers;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
-import org.springframework.boot.convert.DurationStyle;
 import org.springframework.core.ReactiveAdapterRegistry;
 import org.springframework.core.ResolvableType;
 import org.springframework.http.HttpEntity;
@@ -27,14 +27,8 @@ import java.util.concurrent.CompletionStage;
 
 /**
  * Fails application startup with a clear message if any {@code @Idempotent}
- * handler is misconfigured: {@link #validateKeyStrategy key strategy}
- * (exactly one of {@code header}/{@code fieldPath}), {@link #validateTtl
- * ttl} (a parseable {@code Duration} when set), or {@link #validateStore
- * store} (the resolved qualifier must have a matching {@link
- * IdempotencyStore} bean, resolved via {@link IdempotencyStoreQualifiers} -
- * the same resolution {@link
- * io.adzubla.blocks.idempotency.engine.IdempotencyEngineRegistry} uses to
- * route each request to its store at runtime), or {@link #validateAsyncSupport
+ * handler is misconfigured: the transport-neutral {@link IdempotentAnnotationChecks}
+ * (key strategy, ttl, store), or {@link #validateAsyncSupport
  * async support} (an asynchronous handler on a store whose reservation is
  * thread-bound, i.e. Postgres, is rejected). Runs once, after every
  * singleton (including {@link RequestMappingHandlerMapping}) has finished
@@ -71,53 +65,16 @@ public class IdempotentHandlerValidator implements SmartInitializingSingleton {
             if (annotation == null) {
                 continue;
             }
-            validateKeyStrategy(method, annotation);
-            validateTtl(method, annotation);
-            validateStore(method, annotation, storesByQualifier);
-            validateAsyncSupport(method, annotation, storesByQualifier);
+            IdempotencyStore store = IdempotentAnnotationChecks.check(method, annotation, properties, storesByQualifier);
+            String qualifier = IdempotentAnnotationChecks.storeQualifier(annotation, properties);
+            validateAsyncSupport(method, store, qualifier);
             validatedCount++;
-            log.info("Idempotent endpoint: {} strategy={}={} store={}", describe(method),
-                    annotation.header().isEmpty() ? "fieldPath" : "header",
-                    annotation.header().isEmpty() ? annotation.fieldPath() : annotation.header(),
-                    annotation.store().isEmpty() ? properties.getDefaultStore() : annotation.store());
+            log.info("Idempotent endpoint: {} strategy={} store={}", IdempotentAnnotationChecks.describe(method),
+                    IdempotentAnnotationChecks.keyStrategy(annotation), qualifier);
         }
         // Reached only if every @Idempotent handler above passed validation -
         // any failure throws IllegalStateException and aborts startup instead.
         log.info("Idempotency configuration valid: {} @Idempotent endpoint(s) validated", validatedCount);
-    }
-
-    private void validateKeyStrategy(Method method, Idempotent annotation) {
-        boolean hasHeader = !annotation.header().isEmpty();
-        boolean hasFieldPath = !annotation.fieldPath().isEmpty();
-        if (hasHeader == hasFieldPath) {
-            throw new IllegalStateException(describe(method) + ": exactly one of header()/fieldPath() must be set, found "
-                    + (hasHeader ? "both" : "neither"));
-        }
-    }
-
-    private void validateTtl(Method method, Idempotent annotation) {
-        if (annotation.ttl().isEmpty()) {
-            return;
-        }
-        try {
-            DurationStyle.detectAndParse(annotation.ttl());
-        } catch (IllegalArgumentException e) {
-            throw new IllegalStateException(
-                    describe(method) + ": ttl '" + annotation.ttl() + "' is not a valid Duration", e);
-        }
-    }
-
-    private void validateStore(Method method, Idempotent annotation, Map<String, IdempotencyStore> storesByQualifier) {
-        String qualifier = annotation.store().isEmpty() ? properties.getDefaultStore() : annotation.store();
-        if (qualifier.isEmpty()) {
-            throw new IllegalStateException(describe(method)
-                    + ": no store configured - set store on @Idempotent or idempotency.default-store");
-        }
-        if (!storesByQualifier.containsKey(qualifier)) {
-            throw new IllegalStateException(describe(method) + ": no " + IdempotencyStore.class.getSimpleName()
-                    + " bean found for store qualifier '" + qualifier + "' - is the idempotency-store-" + qualifier
-                    + " module on the classpath?");
-        }
     }
 
     /**
@@ -126,13 +83,11 @@ public class IdempotentHandlerValidator implements SmartInitializingSingleton {
      * finish on another thread, its result would never be committed, and the open reservation
      * would stay bound to a pooled servlet thread.
      */
-    private void validateAsyncSupport(Method method, Idempotent annotation, Map<String, IdempotencyStore> storesByQualifier) {
-        String qualifier = annotation.store().isEmpty() ? properties.getDefaultStore() : annotation.store();
-        IdempotencyStore store = storesByQualifier.get(qualifier);
+    private static void validateAsyncSupport(Method method, IdempotencyStore store, String qualifier) {
         if (store.supportsAsyncHandlers() || !isAsyncReturnType(ResolvableType.forMethodReturnType(method))) {
             return;
         }
-        throw new IllegalStateException(describe(method) + ": returns " + method.getGenericReturnType().getTypeName()
+        throw new IllegalStateException(IdempotentAnnotationChecks.describe(method) + ": returns " + method.getGenericReturnType().getTypeName()
                 + ", an async result, but store '" + qualifier + "' doesn't support async handlers - its reservation is "
                 + "bound to the reserving thread. Make the handler synchronous, or use a store that supports async handlers");
     }
@@ -150,9 +105,5 @@ public class IdempotentHandlerValidator implements SmartInitializingSingleton {
         }
         // Reactive types (Mono, Flux, ...) that Spring MVC adapts to an async result.
         return ReactiveAdapterRegistry.getSharedInstance().getAdapter(type) != null;
-    }
-
-    private static String describe(Method method) {
-        return method.getDeclaringClass().getSimpleName() + "." + method.getName() + "()";
     }
 }

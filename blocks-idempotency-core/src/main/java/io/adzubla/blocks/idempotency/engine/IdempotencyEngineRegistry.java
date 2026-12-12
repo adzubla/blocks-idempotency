@@ -26,13 +26,12 @@ public class IdempotencyEngineRegistry {
      *
      * @param storesByQualifier every store bean, keyed by its qualifier
      * @param pollInterval      base delay between WAIT-mode polls
-     * @param pollJitter        extra random delay added to each poll
      * @param metrics           shared by every engine
      */
-    public IdempotencyEngineRegistry(Map<String, IdempotencyStore> storesByQualifier, Duration pollInterval, Duration pollJitter,
+    public IdempotencyEngineRegistry(Map<String, IdempotencyStore> storesByQualifier, Duration pollInterval,
             IdempotencyMetrics metrics) {
         Map<String, IdempotencyEngine> engines = new LinkedHashMap<>();
-        storesByQualifier.forEach((qualifier, store) -> engines.put(qualifier, new IdempotencyEngine(store, pollInterval, pollJitter, metrics)));
+        storesByQualifier.forEach((qualifier, store) -> engines.put(qualifier, new IdempotencyEngine(store, pollInterval, metrics)));
         this.enginesByQualifier = Map.copyOf(engines);
     }
 
