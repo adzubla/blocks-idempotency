@@ -32,35 +32,20 @@ import java.util.Optional;
  * {@link AbstractMessagingIdempotencyAdvice}, shared with the RabbitMQ and JMS
  * modules. This class supplies only the Kafka-specific seams via a
  * {@link KafkaMessageDelivery}: reading the header/body off a {@link
- * ConsumerRecord}, and the two terminal actions whose mechanism is
- * Kafka-specific.
+ * ConsumerRecord}, and dead-lettering.
  *
  * <p><b>Dead-letter</b> (collision, missing/invalid key - PRD §5 terminal
  * cases no consumer-side retry resolves): the delivery is republished to its
  * dead-letter topic via {@link KafkaDeadLetterPublisher} and acked/skipped.
- * <b>Fail-closed</b> ({@code onStoreFailure=CLOSED}, the default, with the store down):
- * transient infrastructure trouble, not a poison message, so the listener is
- * not invoked and the delivery is left un-acked (thrown exception) for the
- * broker to redeliver once the store has likely recovered. {@code
- * onStoreFailure=OPEN} instead resolves to {@code
- * ProceedUnprotected} in the shared skeleton.
  *
- * <p>A duplicate whose key is still in progress is neither acked nor
- * dead-lettered: it throws {@link
- * io.adzubla.blocks.idempotency.messaging.core.DeliveryInProgressException} for
- * redelivery, exactly like fail-closed. A {@code ConsumerRecord} value that
+ * <p>A delivery that can't be processed yet (store down with {@code onStoreFailure=CLOSED},
+ * or key still in progress) throws {@link
+ * io.adzubla.blocks.idempotency.messaging.core.RedeliverLaterException}. Whether the record is
+ * then retried until it can be, or skipped once a retry budget runs out, is up to the container's
+ * error handler: {@link KafkaErrorHandlers#redeliverLaterWithoutLimit()} is the one {@code
+ * IdempotencyKafkaAutoConfiguration} registers. A {@code ConsumerRecord} value that
  * isn't a {@code byte[]}/{@code String} (or null) throws {@link
  * io.adzubla.blocks.idempotency.messaging.core.UnsupportedMessagePayloadException}.
- *
- * <p>Whether a thrown exception actually leaves the delivery un-acked - and
- * how soon it's retried ("nack-with-backoff", PRD §5) rather than exhausting a
- * default retry budget and being skipped anyway - depends entirely on the
- * {@code ConcurrentKafkaListenerContainerFactory}'s error handler, which this
- * module doesn't own or configure (see {@code KafkaIdempotencyEndToEndTest}'s
- * test app, which wires a {@code DefaultErrorHandler} with an unlimited {@code
- * FixedBackOff} to prove the mechanism end-to-end). An application using this
- * posture in production needs its own container-factory error handler
- * configured accordingly.
  */
 @Aspect
 public class KafkaIdempotencyAdvice extends AbstractMessagingIdempotencyAdvice {
@@ -136,14 +121,6 @@ public class KafkaIdempotencyAdvice extends AbstractMessagingIdempotencyAdvice {
             log.debug("Idempotency {} - routing to dead-letter: topic={} listener={} key={}", reason, record.topic(), listenerId, value);
             deadLetterPublisher.publish(record);
             return null;
-        }
-
-        @Override
-        public Object failClosed() {
-            log.warn("Idempotency store unavailable (onStoreFailure=CLOSED) - listener not invoked, message left un-acked "
-                    + "for broker redelivery: topic={} listener={}", record.topic(), listenerId);
-            throw new IllegalStateException("Idempotency store unavailable (onStoreFailure=CLOSED) for topic=" + record.topic()
-                    + " listener=" + listenerId + " - message not acked, awaiting broker redelivery");
         }
     }
 

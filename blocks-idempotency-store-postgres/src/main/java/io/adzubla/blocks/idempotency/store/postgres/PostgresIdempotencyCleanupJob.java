@@ -38,8 +38,7 @@ public class PostgresIdempotencyCleanupJob implements InitializingBean, Disposab
 
     private static final Logger log = LoggerFactory.getLogger(PostgresIdempotencyCleanupJob.class);
 
-    /** Rows deleted per batch when no batch size is configured. */
-    public static final int DEFAULT_BATCH_SIZE = 1000;
+    private static final int BATCH_SIZE = 1000;
 
     private static final String DELETE_EXPIRED_BATCH = """
             DELETE FROM idempotency_record
@@ -56,13 +55,11 @@ public class PostgresIdempotencyCleanupJob implements InitializingBean, Disposab
     private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(PostgresIdempotencyCleanupJob::newDaemonThread);
 
     public PostgresIdempotencyCleanupJob(JdbcTemplate jdbc, Duration interval) {
-        this(jdbc, interval, DEFAULT_BATCH_SIZE);
+        this(jdbc, interval, BATCH_SIZE);
     }
 
-    public PostgresIdempotencyCleanupJob(JdbcTemplate jdbc, Duration interval, int batchSize) {
-        if (batchSize < 1) {
-            throw new IllegalArgumentException("idempotency.postgres.cleanup.batch-size must be at least 1, was " + batchSize);
-        }
+    /** For tests, which can't wait for a thousand rows. */
+    PostgresIdempotencyCleanupJob(JdbcTemplate jdbc, Duration interval, int batchSize) {
         this.jdbc = jdbc;
         this.interval = interval;
         this.batchSize = batchSize;

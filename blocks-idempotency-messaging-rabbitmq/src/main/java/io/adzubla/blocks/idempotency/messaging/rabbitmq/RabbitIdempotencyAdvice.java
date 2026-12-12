@@ -31,7 +31,7 @@ import java.util.Optional;
  * {@link AbstractMessagingIdempotencyAdvice}, shared with the Kafka and JMS
  * modules. This class supplies only the RabbitMQ-specific seams via a
  * {@link RabbitMessageDelivery}: reading the header/body off a {@link Message},
- * and the two terminal actions whose mechanism is RabbitMQ-specific.
+ * and dead-lettering.
  *
  * <p>Unlike the Kafka module's app-managed {@code KafkaDeadLetterPublisher},
  * RabbitMQ carries dead-lettering as a broker-native feature, so this advice
@@ -40,18 +40,14 @@ import java.util.Optional;
  * AmqpRejectAndDontRequeueException}, which the container recognizes and
  * rejects (requeue=false) - routed onward to whatever dead-letter
  * exchange/queue the application configured on the queue itself (this module
- * owns neither). <b>Fail-closed</b> ({@code onStoreFailure=CLOSED}, the
- * default, with the store down) is transient infrastructure trouble, not a
- * poison message, so it throws an ordinary {@link IllegalStateException}, like the
- * Kafka and JMS modules: the container requeues the message (Spring AMQP's
- * default). Rejecting it without requeue would drop it on a queue that has no
- * dead-letter exchange. {@code onStoreFailure=OPEN} instead resolves to {@code
- * ProceedUnprotected} in the shared skeleton.
+ * owns neither).
  *
- * <p>A duplicate whose key is still in progress throws {@link
- * io.adzubla.blocks.idempotency.messaging.core.DeliveryInProgressException},
- * which is requeued the same way as fail-closed. A requeue has no delay, so both
- * loop tightly until the cause clears; for a delay, set {@code
+ * <p>A delivery that can't be processed yet (store down with {@code onStoreFailure=CLOSED},
+ * or key still in progress) throws {@link
+ * io.adzubla.blocks.idempotency.messaging.core.RedeliverLaterException}, and the container
+ * requeues the message (Spring AMQP's default). Rejecting it without requeue would drop it on a
+ * queue that has no dead-letter exchange. A requeue has no delay, so it
+ * loops tightly until the cause clears; for a delay, set {@code
  * default-requeue-rejected=false} on the container and dead-letter into a TTL'd
  * retry queue (README, Shared messaging behavior).
  */
@@ -113,15 +109,6 @@ public class RabbitIdempotencyAdvice extends AbstractMessagingIdempotencyAdvice 
                     listenerId, value);
             throw new AmqpRejectAndDontRequeueException(
                     "Idempotency " + reason + ": queue=" + queue + " listener=" + listenerId + " key=" + value);
-        }
-
-        @Override
-        public Object failClosed() {
-            String queue = destination();
-            log.warn("Idempotency store unavailable (onStoreFailure=CLOSED) - listener not invoked, message left un-acked "
-                    + "for broker redelivery: queue={} listener={}", queue, listenerId);
-            throw new IllegalStateException("Idempotency store unavailable (onStoreFailure=CLOSED) for queue=" + queue
-                    + " listener=" + listenerId + " - message not acked, awaiting broker redelivery");
         }
     }
 

@@ -39,7 +39,7 @@ import java.util.Optional;
  * {@link AbstractMessagingIdempotencyAdvice}, shared with the Kafka and
  * RabbitMQ modules. This class supplies only the JMS-specific
  * seams via a {@link JmsMessageDelivery}: reading the header/body off a {@link
- * Message}, and the two terminal actions whose mechanism is JMS-specific.
+ * Message}, and dead-lettering.
  *
  * <p><b>Dead-letter</b> (collision, missing/invalid key - PRD §5 terminal
  * cases no consumer-side retry resolves): unlike RabbitMQ's broker-native
@@ -48,19 +48,12 @@ import java.util.Optional;
  * policy, so - like the Kafka module's app-managed {@code
  * KafkaDeadLetterPublisher} - the delivery is explicitly republished to its
  * dead-letter destination via {@link JmsDeadLetterPublisher} and acked/skipped
- * (not left for the broker's own redelivery loop). <b>Fail-closed</b> ({@code
- * onStoreFailure=CLOSED}, the default, with the store down): transient infrastructure
- * trouble, not a poison message, so the listener is not invoked and the
- * delivery is left un-acked (thrown exception, causing a JMS session
- * rollback) for the broker to redeliver once the store has likely recovered -
- * "nack-with-backoff", relying entirely on the broker's own
- * redelivery/backoff policy, same as the Kafka module's fail-closed seam.
- * {@code onStoreFailure=OPEN} instead resolves to {@code
- * ProceedUnprotected} in the shared skeleton.
+ * (not left for the broker's own redelivery loop).
  *
- * <p>A duplicate whose key is still in progress throws {@link
- * io.adzubla.blocks.idempotency.messaging.core.DeliveryInProgressException},
- * handled like fail-closed (session rollback and broker redelivery). A message
+ * <p>A delivery that can't be processed yet (store down with {@code onStoreFailure=CLOSED},
+ * or key still in progress) throws {@link
+ * io.adzubla.blocks.idempotency.messaging.core.RedeliverLaterException}, which rolls
+ * the JMS session back. When and how often it is redelivered is the broker's own policy. A message
  * that isn't a {@code TextMessage}/{@code BytesMessage} throws {@link
  * io.adzubla.blocks.idempotency.messaging.core.UnsupportedMessagePayloadException}.
  */
@@ -144,6 +137,11 @@ public class JmsIdempotencyAdvice extends AbstractMessagingIdempotencyAdvice {
         }
 
         @Override
+        public String defaultHeader() {
+            return JmsHeaderKeyStrategy.DEFAULT_PROPERTY;
+        }
+
+        @Override
         public Optional<String> resolveHeaderKey(String headerName) {
             return JmsHeaderKeyStrategy.resolve(message, headerName);
         }
@@ -155,15 +153,6 @@ public class JmsIdempotencyAdvice extends AbstractMessagingIdempotencyAdvice {
                     listenerId, value);
             deadLetterPublisher.publish(message, destination);
             return null;
-        }
-
-        @Override
-        public Object failClosed() {
-            String destination = destination();
-            log.warn("Idempotency store unavailable (onStoreFailure=CLOSED) - listener not invoked, message left un-acked "
-                    + "for broker redelivery: destination={} listener={}", destination, listenerId);
-            throw new IllegalStateException("Idempotency store unavailable (onStoreFailure=CLOSED) for destination=" + destination
-                    + " listener=" + listenerId + " - message not acked, awaiting broker redelivery");
         }
 
         private static JMSRuntimeException wrap(String action, JMSException e) {

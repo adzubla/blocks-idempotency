@@ -25,12 +25,12 @@ We decided:
 
   | Primary | Waiter observes | Response |
   |---|---|---|
-  | Completed 2xx | key `completed` | cache replay + `Idempotency-Replayed: true` |
-  | Failed (non-2xx) | key gone (Q7: error releases the key) | 409 + `Retry-After` |
+  | Completed (2xx or 3xx) | key `completed` | cache replay + `Idempotency-Replayed: true` |
+  | Failed (4xx, 5xx or exception) | key gone (Q7: error releases the key) | 409 + `Retry-After` |
   | Crashed (lock-ttl expired) | key gone | 409 + `Retry-After` |
   | Still running at `wait-timeout` | still `in-progress` | 409 + `Retry-After` |
 
-- **Status taxonomy**: `2xx` result/replay; **409 + Retry-After** for everything
+- **Status taxonomy**: `2xx`/`3xx` result/replay; **409 + Retry-After** for everything
   retryable (REJECT, WAIT-timeout, key gone), with the reason in a header
   (`in_progress|released|timeout`); **409** *without* `Retry-After` (reason
   `response_unavailable`) when the effect completed but its response can't be
@@ -38,7 +38,7 @@ We decided:
   **422** fingerprint collision (terminal, reason `collision`); **400** missing
   key with `keyRequired=true` (reason `key_required`) or a key value outside the
   configured size/charset (reason `key_invalid`); **503** fail-closed with no
-  store (reason `store_unavailable`). Every one of these non-2xx statuses
+  store (reason `store_unavailable`). Every one of these rejections
   carries its reason in the same `Idempotency-Reject-Reason` header — see the
   resolved open question below.
 - **Store divergence (accepted).** The outcomes table is the **polling (Redis)**
@@ -109,3 +109,9 @@ We decided:
 - **Rejections get a Problem Details body (2026-12-02, ADR 0008).** The headers
   above are unchanged, but every rejection now also has an RFC 9457 body with a
   stable `code` (`IDEMPOTENCY_<REASON>`), instead of an empty one.
+- **`Retry-After` is always `1` (2026-12-12, issue 079).** It used to be the whole
+  `lock-ttl` (30s by default) for an in-progress duplicate, though most handlers
+  finish in well under a second: a client that obeyed it waited half a minute for
+  a response that was already there. The library can't know how long the first
+  request will take, so it suggests the shortest wait and leaves backing off
+  further to the client. The header still means "resend with the same key".

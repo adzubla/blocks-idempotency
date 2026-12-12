@@ -266,8 +266,7 @@ public class PostgresIdempotencyStore implements IdempotencyStore {
      * Overrides the polling default with a real blocking wait (ADR 0001/0002):
      * {@link #TRY_LOCK} blocks on the same conflict the primary's open
      * transaction holds, and unblocks the instant it commits or rolls back -
-     * not on the next {@code pollInterval} tick. {@code pollInterval} is
-     * unused here; native blocking replaces the poll cadence entirely.
+     * not on the next poll.
      *
      * <p>Deliberately never keeps ownership, matching {@code
      * IdempotencyEngine}'s WAIT-mode contract (no self-promotion): if {@code
@@ -276,7 +275,7 @@ public class PostgresIdempotencyStore implements IdempotencyStore {
      * Optional.empty()} rather than racing to claim it.
      */
     @Override
-    public Optional<IdempotencyRecord> await(EffectiveKey key, Duration waitTimeout, Duration pollInterval) {
+    public Optional<IdempotencyRecord> await(EffectiveKey key, Duration waitTimeout) {
         // Monotonic, like IdempotencyStore's default: a stepping wall clock
         // must not cut the wait short or stretch it.
         long deadline = System.nanoTime() + waitTimeout.toNanos();

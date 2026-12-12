@@ -7,7 +7,6 @@ import io.adzubla.blocks.idempotency.messaging.jms.JmsDeadLetterPublisher;
 import io.adzubla.blocks.idempotency.messaging.jms.JmsIdempotencyAdvice;
 import io.adzubla.blocks.idempotency.messaging.jms.validation.JmsIdempotentListenerValidator;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureAfter;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -62,8 +61,7 @@ public class IdempotencyJmsAutoConfiguration {
     }
 
     @Bean
-    public JmsIdempotentListenerValidator jmsIdempotentListenerValidator(ConfigurableListableBeanFactory beanFactory,
-            IdempotencyProperties properties) {
-        return new JmsIdempotentListenerValidator(beanFactory, properties);
+    public JmsIdempotentListenerValidator jmsIdempotentListenerValidator(IdempotencyProperties properties) {
+        return new JmsIdempotentListenerValidator(properties);
     }
 }

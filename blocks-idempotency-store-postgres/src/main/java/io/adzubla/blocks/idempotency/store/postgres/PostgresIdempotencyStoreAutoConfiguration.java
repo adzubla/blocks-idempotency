@@ -30,7 +30,7 @@ import org.springframework.transaction.PlatformTransactionManager;
  * PostgresIdempotencyCleanupJob} bean that sweeps expired rows (Postgres
  * has no native TTL). The job manages its own schedule rather than
  * relying on {@code @Scheduled}/{@code TaskScheduler}, so it needs nothing
- * further wired here.
+ * further wired here. {@link PostgresSchemaCheck} fails startup if the table was never created.
  */
 @AutoConfiguration
 @AutoConfigureBefore(IdempotencyAutoConfiguration.class)
@@ -50,7 +50,11 @@ public class PostgresIdempotencyStoreAutoConfiguration {
     @ConditionalOnMissingBean(PostgresIdempotencyCleanupJob.class)
     @ConditionalOnProperty(prefix = "idempotency.postgres.cleanup", name = "enabled", havingValue = "true", matchIfMissing = true)
     public PostgresIdempotencyCleanupJob postgresIdempotencyCleanupJob(JdbcTemplate jdbcTemplate, PostgresStoreProperties properties) {
-        return new PostgresIdempotencyCleanupJob(jdbcTemplate, properties.getCleanup().getInterval(),
-                properties.getCleanup().getBatchSize());
+        return new PostgresIdempotencyCleanupJob(jdbcTemplate, properties.getCleanup().getInterval());
+    }
+
+    @Bean
+    public PostgresSchemaCheck postgresIdempotencySchemaCheck(JdbcTemplate jdbcTemplate) {
+        return new PostgresSchemaCheck(jdbcTemplate);
     }
 }

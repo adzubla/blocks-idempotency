@@ -16,9 +16,9 @@ import java.lang.annotation.Target;
  * <p>{@link #ttl()}, {@link #store()}, {@link #onStoreFailure()} and {@link #whenInProgress()}
  * apply to both. A listener's {@code ttl} is how long its completion record suppresses duplicates.
  *
- * <p>Exactly one of {@link #header()} / {@link #fieldPath()} must be set — validated
- * at startup. All attributes except {@link #keyRequired()} inherit the global default
- * when left at their sentinel ({@code ""} for strings, {@code DEFAULT} for enums).
+ * <p>The key comes from {@link #header()} or from {@link #fieldPath()}; setting both fails
+ * startup, and setting neither means the default header. The other attributes except
+ * {@link #keyRequired()} inherit the global default when left at their sentinel ({@code ""} for strings, {@code DEFAULT} for enums).
  *
  * <p>See {@code CONTEXT.md} and {@code docs/adr/} for the full design.
  */
@@ -27,16 +27,20 @@ import java.lang.annotation.Target;
 @Documented
 public @interface Idempotent {
 
-    /** Suggested value for {@link #header()}; most callers can just use this. */
-    String IDEMPOTENCY_KEY_HEADER = "X-Idempotency-Key";
+    /** The header used when neither {@link #header()} nor {@link #fieldPath()} is set (JMS uses {@code IdempotencyKey}). */
+    String IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
 
-    /** Header carrying the client-supplied key (header strategy). Mutually exclusive with {@link #fieldPath()}. */
+    /**
+     * Header carrying the client-supplied key (header strategy). {@code ""} means {@value #IDEMPOTENCY_KEY_HEADER},
+     * or {@code IdempotencyKey} on a {@code @JmsListener}, because a JMS property name can't contain hyphens.
+     * Mutually exclusive with {@link #fieldPath()}.
+     */
     String header() default "";
 
-    /** JSONPath into the request body (body-field strategy). Mutually exclusive with {@link #header()}. */
+    /** JSONPath to a single value in the request body (body-field strategy). Mutually exclusive with {@link #header()}. */
     String fieldPath() default "";
 
-    /** Store bean qualifier (e.g. {@code "redis"}, {@code "postgres"}). {@code ""} inherits the global default. */
+    /** Store bean qualifier (e.g. {@code "redis"}, {@code "postgres"}). {@code ""} inherits the global default, or the only store there is. */
     String store() default "";
 
     /** Response TTL as a {@code Duration} string (e.g. {@code "24h"}). {@code ""} inherits the global default. */

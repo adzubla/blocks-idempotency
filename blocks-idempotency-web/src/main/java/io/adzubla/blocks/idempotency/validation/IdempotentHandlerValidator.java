@@ -66,11 +66,11 @@ public class IdempotentHandlerValidator implements SmartInitializingSingleton {
                 continue;
             }
             IdempotencyStore store = IdempotentAnnotationChecks.check(method, annotation, properties, storesByQualifier);
-            String qualifier = IdempotentAnnotationChecks.storeQualifier(annotation, properties);
+            String qualifier = IdempotentAnnotationChecks.storeQualifier(method, annotation, properties, storesByQualifier);
             validateAsyncSupport(method, store, qualifier);
             validatedCount++;
             log.info("Idempotent endpoint: {} strategy={} store={}", IdempotentAnnotationChecks.describe(method),
-                    IdempotentAnnotationChecks.keyStrategy(annotation), qualifier);
+                    IdempotentAnnotationChecks.keyStrategy(annotation, Idempotent.IDEMPOTENCY_KEY_HEADER), qualifier);
         }
         // Reached only if every @Idempotent handler above passed validation -
         // any failure throws IllegalStateException and aborts startup instead.

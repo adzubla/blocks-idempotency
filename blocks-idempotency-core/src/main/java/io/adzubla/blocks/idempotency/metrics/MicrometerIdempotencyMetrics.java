@@ -34,47 +34,13 @@ public final class MicrometerIdempotencyMetrics implements IdempotencyMetrics {
         this.registry = registry;
     }
 
-    private void increment(String outcome, String route, String handler) {
+    @Override
+    public void record(Outcome outcome, String route, String handler) {
         Counter.builder(METRIC_NAME)
-                .tag(TAG_OUTCOME, outcome)
+                .tag(TAG_OUTCOME, outcome.tagValue())
                 .tag(TAG_ROUTE, route)
                 .tag(TAG_HANDLER, handler)
                 .register(registry)
                 .increment();
-    }
-
-    @Override
-    public void recordReplay(String route, String handler) {
-        increment("replay", route, handler);
-    }
-
-    @Override
-    public void recordCollision(String route, String handler) {
-        increment("collision", route, handler);
-    }
-
-    @Override
-    public void recordConcurrency(String route, String handler) {
-        increment("concurrency", route, handler);
-    }
-
-    @Override
-    public void recordFailOpen(String route, String handler) {
-        increment("fail_open", route, handler);
-    }
-
-    @Override
-    public void recordFailClosed(String route, String handler) {
-        increment("fail_closed", route, handler);
-    }
-
-    @Override
-    public void recordResponseUnavailable(String route, String handler) {
-        increment("response_unavailable", route, handler);
-    }
-
-    @Override
-    public void recordDuplicateSkipped(String route, String handler) {
-        increment("duplicate_skipped", route, handler);
     }
 }

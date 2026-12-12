@@ -22,7 +22,7 @@ applied. A request always produces one, and only one, effective key.
 Where the effective key is obtained from. Chosen **per endpoint**. Two available:
 
 - **Header strategy** — the key comes from an HTTP header supplied by the client
-  (e.g., `X-Idempotency-Key`, ULID). Represents the *client's* intent. Covers
+  (`Idempotency-Key` by default, e.g., a ULID). Represents the *client's* intent. Covers
   network retries and double-clicks from a client that **reuses** the same key.
 
 - **Body-field strategy** — the key is extracted from a field of the request body,
@@ -63,8 +63,9 @@ not stacked checks: each request uses one strategy and produces one effective ke
 - **Collision** (same key, different body): reject with **422**, comparing a
   *fingerprint* of method + path + query parameters (in canonical order) +
   normalized body.
-- **Caching by status**: only **2xx**. Any non-2xx response, or the handler
-  throwing, **releases the key** for a genuine retry.
+- **Caching by status**: **2xx and 3xx** are success (a redirect after a POST is a
+  result like any other). A 4xx or 5xx response, or the handler throwing, **releases
+  the key** for a genuine retry; with Postgres that also rolls back the handler's writes.
 - **Expiration**: an expired key = a new key (re-executes). No tombstone, no
   "expiration error". Default TTL of **24h**, configurable per endpoint.
 - **Store failure (store unavailable)**: **fail-closed** by default (HTTP 503;

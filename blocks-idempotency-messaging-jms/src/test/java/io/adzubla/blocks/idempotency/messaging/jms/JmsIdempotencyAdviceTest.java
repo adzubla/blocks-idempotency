@@ -7,6 +7,7 @@ import io.adzubla.blocks.idempotency.engine.IdempotencyEngineRegistry;
 import io.adzubla.blocks.idempotency.fingerprint.Fingerprint;
 import io.adzubla.blocks.idempotency.messaging.core.DeliveryInProgressException;
 import io.adzubla.blocks.idempotency.messaging.core.MessagingEffectiveKeyFactory;
+import io.adzubla.blocks.idempotency.messaging.core.RedeliverLaterException;
 import io.adzubla.blocks.idempotency.messaging.core.UnsupportedMessagePayloadException;
 import io.adzubla.blocks.idempotency.metrics.NoOpIdempotencyMetrics;
 import io.adzubla.blocks.idempotency.model.EffectiveKey;
@@ -64,7 +65,7 @@ class JmsIdempotencyAdviceTest {
         properties.setDefaultStore(InMemoryIdempotencyStore.QUALIFIER);
         store = new InMemoryIdempotencyStore();
         IdempotencyEngineRegistry engineRegistry = new IdempotencyEngineRegistry(
-                Map.of(InMemoryIdempotencyStore.QUALIFIER, store), properties.getPollInterval(), NoOpIdempotencyMetrics.INSTANCE);
+                Map.of(InMemoryIdempotencyStore.QUALIFIER, store), properties.getDefaultStore(), NoOpIdempotencyMetrics.INSTANCE);
         deadLetterTemplate = mock(JmsTemplate.class);
         JmsDeadLetterPublisher deadLetterPublisher = new JmsDeadLetterPublisher(deadLetterTemplate, ".DLQ");
         advice = new JmsIdempotencyAdvice(engineRegistry, properties, deadLetterPublisher);
@@ -201,7 +202,7 @@ class JmsIdempotencyAdviceTest {
 
         assertThatThrownBy(
                 () -> advice.aroundIdempotentListener(joinPointFor("key-outage-closed", "{}", FailClosedListener.class)))
-                .isInstanceOf(IllegalStateException.class);
+                .isInstanceOf(RedeliverLaterException.class);
 
         assertThat(invocations.get()).isZero();
     }

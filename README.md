@@ -131,8 +131,8 @@ call) are listed in [7. Limitations](#7-limitations). Read that before adopting 
 
 ### 3.1. Modules
 
-Group id `io.adzubla.blocks`. Add `core`, plus whichever transport module(s)
-your application uses, plus at least one store module. The transports and stores
+Group id `io.adzubla.blocks`. Add the module of each transport your application
+uses, plus at least one store module; they bring `core` with them. The transports and stores
 are separate modules so you don't pull in Kafka, RabbitMQ, JMS, Redis, or JDBC
 dependencies you don't need. A single application can mix transports (HTTP
 endpoints and message listeners side by side) and stores.
@@ -142,7 +142,8 @@ build it with `mvn install` and depend on that version from your local repositor
 
 | Artifact                                | Purpose                                                                         |
 |-----------------------------------------|---------------------------------------------------------------------------------|
-| `blocks-idempotency-core`               | Required. `@Idempotent`, the policy engine, the `IdempotencyStore` abstraction. |
+| `blocks-idempotency-bom`                | Import it to leave the version out of the other dependencies.                   |
+| `blocks-idempotency-core`               | `@Idempotent`, the policy engine, the in-memory store. Comes with every module below; no need to declare it. |
 | `blocks-idempotency-web`                | Add for Spring MVC/Servlet REST endpoints. Your app supplies Spring MVC and the servlet container (`spring-boot-starter-web`). |
 | `blocks-idempotency-messaging-kafka`    | Add for `@KafkaListener` methods.                                               |
 | `blocks-idempotency-messaging-rabbitmq` | Add for `@RabbitListener` methods.                                              |
@@ -151,21 +152,28 @@ build it with `mvn install` and depend on that version from your local repositor
 | `blocks-idempotency-store-postgres`     | Add for a Postgres-backed store.                                                |
 
 ```xml
-<dependency>
-    <groupId>io.adzubla.blocks</groupId>
-    <artifactId>blocks-idempotency-core</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
-</dependency>
-<dependency>
-    <groupId>io.adzubla.blocks</groupId>
-    <artifactId>blocks-idempotency-web</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
-</dependency>
-<dependency>
-    <groupId>io.adzubla.blocks</groupId>
-    <artifactId>blocks-idempotency-store-redis</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
-</dependency>
+<dependencyManagement>
+    <dependencies>
+        <dependency>
+            <groupId>io.adzubla.blocks</groupId>
+            <artifactId>blocks-idempotency-bom</artifactId>
+            <version>0.1.0-SNAPSHOT</version>
+            <type>pom</type>
+            <scope>import</scope>
+        </dependency>
+    </dependencies>
+</dependencyManagement>
+
+<dependencies>
+    <dependency>
+        <groupId>io.adzubla.blocks</groupId>
+        <artifactId>blocks-idempotency-web</artifactId>
+    </dependency>
+    <dependency>
+        <groupId>io.adzubla.blocks</groupId>
+        <artifactId>blocks-idempotency-store-redis</artifactId>
+    </dependency>
+</dependencies>
 ```
 
 Each store module brings its client with it (`spring-boot-starter-data-redis`,
@@ -177,19 +185,19 @@ Postgres (a `DataSource`). `blocks-idempotency-web` does not bring the web start
 container: it uses the Spring MVC and servlet API of your application, so your
 app needs `spring-boot-starter-web` (or `-webmvc`).
 
-`core` never provides a default store on its own — you need at least one store
-module. Each messaging module likewise auto-configures its advice as soon as
-its listener annotation is on the classpath alongside `core` and a store
-module.
+**Without a store, the library does nothing.** `core` registers no store of its
+own, and with no store module (or store bean of yours) the application still
+starts, but every `@Idempotent` handler runs unprotected. The startup log tells
+you whether protection is on ([10.3](#103-logs)).
 
 ### 3.2. Quick start
 
-A minimal HTTP setup with Redis. Add `core`, `web` and `store-redis` as shown
-above, on top of `spring-boot-starter-web`, and have a Redis server running, then:
+A minimal HTTP setup with Redis. Add `web` and `store-redis` as shown
+above, on top of `spring-boot-starter-web`, and point Spring Boot to your Redis
+server. The library itself needs no configuration:
 
 ```properties
 spring.data.redis.host=localhost
-idempotency.default-store=redis
 ```
 
 ```java
@@ -197,7 +205,7 @@ idempotency.default-store=redis
 class OrderController {
 
     @PostMapping("/orders")
-    @Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER)   // X-Idempotency-Key
+    @Idempotent   // the key comes from the Idempotency-Key header
     ResponseEntity<Order> create(@RequestBody OrderRequest request) {
         return ResponseEntity.status(201).body(orders.create(request));
     }
@@ -209,18 +217,18 @@ every retry:
 
 ```bash
 # First call: the handler runs.
-curl -i -X POST localhost:8080/orders -H 'X-Idempotency-Key: 01J9Z3K8Q2' \
+curl -i -X POST localhost:8080/orders -H 'Idempotency-Key: 01J9Z3K8Q2' \
      -H 'Content-Type: application/json' -d '{"sku":"A1","qty":2}'
 # HTTP/1.1 201
 
 # Retry with the same key and body: the original response, handler not run.
-curl -i -X POST localhost:8080/orders -H 'X-Idempotency-Key: 01J9Z3K8Q2' \
+curl -i -X POST localhost:8080/orders -H 'Idempotency-Key: 01J9Z3K8Q2' \
      -H 'Content-Type: application/json' -d '{"sku":"A1","qty":2}'
 # HTTP/1.1 201
 # Idempotency-Replayed: true
 
 # Same key, different body: rejected, handler not run.
-curl -i -X POST localhost:8080/orders -H 'X-Idempotency-Key: 01J9Z3K8Q2' \
+curl -i -X POST localhost:8080/orders -H 'Idempotency-Key: 01J9Z3K8Q2' \
      -H 'Content-Type: application/json' -d '{"sku":"B7","qty":1}'
 # HTTP/1.1 422
 # Idempotency-Reject-Reason: collision
@@ -236,12 +244,15 @@ the mapping annotation (see [5. Idempotent entrypoints](#5-idempotent-entrypoint
 `@Idempotent` goes on a controller method or a listener method (method level
 only, not on a class). On a controller it can also go on the interface method
 the controller implements, such as one generated from an OpenAPI spec; it is
-validated at startup either way:
+validated at startup either way.
+
+Every attribute is optional, and a bare `@Idempotent` is the usual form. With
+attributes:
 
 ```java
 @Idempotent(
-    header = Idempotent.IDEMPOTENCY_KEY_HEADER,   // "X-Idempotency-Key"; or fieldPath = "$.order.id"
-    store = RedisIdempotencyStore.QUALIFIER,      // "" inherits idempotency.default-store
+    fieldPath = "$.order.id",                     // or header = "X-Request-Id"; neither: the Idempotency-Key header
+    store = RedisIdempotencyStore.QUALIFIER,      // only needed with several stores
     ttl = "PT1H",                                 // "" inherits idempotency.default-ttl
     keyRequired = true,                           // fixed default, no global
     onStoreFailure = Idempotent.OnStoreFailure.CLOSED,
@@ -251,8 +262,8 @@ validated at startup either way:
 
 | Property               | Meaning                                                                                                                                                         |
 |------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `header` / `fieldPath` | Where the idempotency key comes from: a header (or message header/property), or a JSONPath into the body. Exactly one is required ([4.2](#42-idempotency-key-vs-effective-key)). |
-| `store`                | Which store holds the records (`"redis"`, `"postgres"`, see [6](#6-storage)). `""` inherits `idempotency.default-store`.                                        |
+| `header` / `fieldPath` | Where the idempotency key comes from: a header (or message header/property), or a JSONPath into the body. Set at most one. With neither, it is the `Idempotency-Key` header (`IdempotencyKey` on a JMS listener) ([4.2](#42-idempotency-key-vs-effective-key)). |
+| `store`                | Which store holds the records (`"redis"`, `"postgres"`, see [6](#6-storage)). `""` inherits `idempotency.default-store`, and if that isn't set either, uses the only store registered. |
 | `ttl`                  | How long a completed response is kept, such as `PT1H` or `1h`. After that the key behaves as a new one. `""` inherits `idempotency.default-ttl`.               |
 | `keyRequired`          | Default `true`: a request or delivery without a key is rejected. `false` lets it through unprotected, with nothing stored. It has no global default.            |
 | `onStoreFailure`       | What to do when the store is unreachable. `OPEN` runs the handler unprotected, `CLOSED` rejects (`503` for HTTP, redelivery for messaging). `DEFAULT` inherits the global setting, `CLOSED` unless you change it. |
@@ -267,9 +278,11 @@ a bare number such as `30` means **milliseconds**), or an ISO-8601 duration:
 Every attribute with a global default can be set once under `idempotency.*`
 ([9. Configuration reference](#9-configuration-reference)) and overridden per
 handler. A misconfigured `@Idempotent` fails **application startup**, not the first
-request: both or neither of `header`/`fieldPath`, an invalid `ttl`, no store set
-or a `store` with no matching bean, `whenInProgress = WAIT` on a message
-listener, or an asynchronous handler on the Postgres store.
+request: both `header` and `fieldPath`, a `fieldPath` that isn't a valid JSONPath
+to a single value, an invalid `ttl`, several stores and none chosen, a `store`
+with no matching bean, `whenInProgress = WAIT` on a message listener, a JMS
+`header` that isn't a valid property name, or an asynchronous handler on the
+Postgres store.
 
 ## 4. How it works
 
@@ -286,7 +299,7 @@ same key is a *duplicate*. A key moves through these states:
 ```mermaid
 stateDiagram-v2
     [*] --> InProgress: reserve (first request)
-    InProgress --> Completed: handler succeeded (2xx / normal return)
+    InProgress --> Completed: handler succeeded (2xx or 3xx / normal return)
     InProgress --> [*]: handler failed (released), or lock-ttl expired
     Completed --> [*]: ttl expired
     note right of InProgress
@@ -333,7 +346,7 @@ Kafka/RabbitMQ/JMS). What happens to each kind of arrival:
 
 | Arrives | HTTP | Messaging |
 |---------|------|-----------|
-| First request with this key | The handler runs and a `2xx` response is cached. A non-`2xx` response or an exception releases the key. | The listener runs and the delivery is marked done. An exception releases the key. |
+| First request with this key | The handler runs and a `2xx` or `3xx` response is cached. A `4xx` or `5xx` response, or an exception, releases the key. | The listener runs and the delivery is marked done. An exception releases the key. |
 | Duplicate after the first finished, same payload | The cached response is replayed (`Idempotency-Replayed: true`). | Acked and skipped; the listener doesn't run. |
 | Duplicate while the first is still running | `409` with `Retry-After`, or it waits for the result with `whenInProgress = WAIT`. | Failed and redelivered later; the listener doesn't run. |
 | Same key, different payload | `422` | Dead-lettered. |
@@ -354,7 +367,7 @@ identical key, not a new one.
 You choose, per endpoint/listener, where this raw key comes from:
 
 - **Header strategy** (`header = ...`) — the key comes from a client-supplied
-  HTTP header (e.g. `X-Idempotency-Key`) or a broker message header/property.
+  HTTP header or a broker message header/property.
   This represents the *caller's* intent, and covers network retries or
   double-clicks from a caller that deliberately reuses the same key, or a
   broker redelivering the same message.
@@ -364,8 +377,8 @@ You choose, per endpoint/listener, where this raw key comes from:
   callers you don't control or coordinate a header with, deduplicated by
   which entity the request refers to.
 
-Exactly one of the two must be set on `@Idempotent` — this is validated at
-application startup, not at request time.
+With neither set, the key comes from the default header: `Idempotency-Key`, or
+the `IdempotencyKey` property on a JMS listener. Setting both fails startup.
 
 By default a missing key fails the request/delivery (`400 key_required` for
 HTTP, dead-lettered for messaging). Set `keyRequired = false` to instead let
@@ -488,7 +501,7 @@ A practical checklist:
 
 ```java
 @PostMapping("/orders")
-@Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER)
+@Idempotent
 public ResponseEntity<Order> createOrder(@RequestBody OrderRequest request) {
 }
 ```
@@ -504,13 +517,15 @@ settings specific to HTTP (`idempotency.scope.*`, `idempotency.replay.*`,
 
 #### Behavior
 
-- Only `2xx` responses are cached. Any error response, or the handler
-  throwing, releases the key so a genuine retry can proceed.
+- **`2xx` and `3xx` responses count as success** and are cached, so a
+  POST-redirect-GET handler is protected too. A `4xx` or `5xx` response, or the
+  handler throwing, releases the key so a genuine retry can proceed. With the
+  Postgres store that also rolls back what the handler wrote
+  ([6.4](#64-postgres)).
 - A concurrent duplicate finding the key in-progress gets an immediate
   `409` (`whenInProgress = REJECT`, the default), or blocks for the
   primary's result (`WAIT`) — the only transport where `WAIT` is supported.
-  A `WAIT` caller that runs out of `wait-timeout` gets `409` `timeout` with
-  `Retry-After`. So does one whose request thread is interrupted while it
+  A `WAIT` caller that runs out of `wait-timeout` gets `409` `timeout`. So does one whose request thread is interrupted while it
   waits (for example during shutdown); the thread's interrupt status is left
   set.
 - Every rejecting outcome is thrown as a typed `IdempotencyException` rather
@@ -553,29 +568,31 @@ settings specific to HTTP (`idempotency.scope.*`, `idempotency.replay.*`,
   configured (see [6.4 Postgres](#64-postgres)).
 - **Responses are buffered in full, whatever their size**, and sent once the
   handler has finished and the key is completed, so a commit that fails can
-  still be reported as an error instead of the handler's `2xx`
+  still be reported as an error instead of the handler's response
   ([6.4](#64-postgres)). A response over `idempotency.max-body-size` (1MB by
   default) reaches the client but isn't cached, so a duplicate gets `409
   response_unavailable`. A streaming handler (`StreamingResponseBody`,
   `SseEmitter`) reaches the client only once it finishes: don't mark large
   downloads or streams `@Idempotent`.
 
-**Status codes at a glance.** Every non-2xx response carries
+**Status codes at a glance.** Every rejection carries
 `Idempotency-Reject-Reason` — a closed vocabulary uniform across all
 outcomes, so a client can always tell the root cause apart from any other
 error the application itself might return at that status code, without
 parsing a body. Only the in-progress-duplicate case additionally carries
-`Retry-After`, since it alone means "resend with the same key." Every
+`Retry-After`, since it alone means "resend with the same key". It is always
+`1`, one second: the library can't know when the first request will finish, so
+back off further if you keep getting it ([8.5](#85-retrying-from-a-client)). Every
 rejection also has a Problem Details body whose `code` is `IDEMPOTENCY_`
-followed by the reason in upper case, e.g. `IDEMPOTENCY_COLLISION`; a `2xx`
+followed by the reason in upper case, e.g. `IDEMPOTENCY_COLLISION`; a
 replay reproduces the original status, body and headers, except headers on
 `idempotency.replay.header-denylist` and those the current response already has
 (CORS, or anything a filter sets), which keep the current request's value.
 
 | Status                | Meaning                                                                           | Exception                                 | `Idempotency-Reject-Reason`          | Other headers                          | Body `code`                                    |
 |-----------------------|-----------------------------------------------------------------------------------|-------------------------------------------|--------------------------------------|----------------------------------------|------------------------------------------------|
-| `2xx`                 | Fresh execution, or replay of a cached response                                   | —                                         | —                                    | `Idempotency-Replayed: true` on replay | Original response body                         |
-| `409` + `Retry-After` | In-progress duplicate (reject/wait-timeout/released) — safe to retry the same key | `IdempotencyConflictException`            | `in_progress`\|`released`\|`timeout` | `Retry-After`                          | `IDEMPOTENCY_IN_PROGRESS`\|`IDEMPOTENCY_RELEASED`\|`IDEMPOTENCY_TIMEOUT` |
+| `2xx`, `3xx`          | Fresh execution, or replay of a cached response                                   | —                                         | —                                    | `Idempotency-Replayed: true` on replay | Original response body                         |
+| `409` + `Retry-After` | In-progress duplicate (reject/wait-timeout/released) — safe to retry the same key | `IdempotencyConflictException`            | `in_progress`\|`released`\|`timeout` | `Retry-After: 1`                       | `IDEMPOTENCY_IN_PROGRESS`\|`IDEMPOTENCY_RELEASED`\|`IDEMPOTENCY_TIMEOUT` |
 | `409`                 | Effect completed but the response can't be replayed (terminal — don't retry)      | `IdempotencyResponseUnavailableException` | `response_unavailable`               | none                                   | `IDEMPOTENCY_RESPONSE_UNAVAILABLE`             |
 | `422`                 | Same key, different payload (fingerprint collision)                               | `IdempotencyCollisionException`           | `collision`                          | none                                   | `IDEMPOTENCY_COLLISION`                        |
 | `400`                 | Key required but missing                                                          | `IdempotencyKeyRequiredException`         | `key_required`                       | none                                   | `IDEMPOTENCY_KEY_REQUIRED`                     |
@@ -585,7 +602,7 @@ replay reproduces the original status, body and headers, except headers on
 
 One response falls outside this table: with the Postgres store, if the
 transaction can't be committed after the handler has already produced its
-`2xx`, the cause goes to your application's exception handling, as if the
+response, the cause goes to your application's exception handling, as if the
 handler had thrown it. If nothing there handles it, the client gets a bare
 `500` with no body. Neither carries `Idempotency-Reject-Reason` (see
 [6.4 Postgres](#64-postgres)).
@@ -651,25 +668,29 @@ class ApiErrorHandler {
 ### 5.2. Kafka
 
 ```java
-@Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER)
+@Idempotent
 @KafkaListener(id = "orders-listener", topics = "orders")
-void onOrderCreated(ConsumerRecord<String, String> record) {
-    orderService.create(record.value());
+void onOrderCreated(@Payload Order order, ConsumerRecord<String, String> record) {
+    orderService.create(order);
+}
+
+@Bean
+RecordMessageConverter kafkaMessageConverter() {
+    return new StringJacksonJsonMessageConverter();   // converts the raw value to Order
 }
 ```
 
-The listener method must accept a `ConsumerRecord<?, ?>` parameter — the
-advice reads the header and body off it for key resolution and
-fingerprinting (enforced at startup). The record's value must be the raw
-payload, a `String` or `byte[]` (`StringDeserializer`/`ByteArrayDeserializer`);
-deserialize it inside the listener. A value already deserialized to an object
-can't be fingerprinted, so the delivery fails with
-`UnsupportedMessagePayloadException` instead of being silently treated as an
-empty body, which would disable collision detection and dead-letter every
-`fieldPath` delivery. A `null` value (tombstone) is fingerprinted as empty.
-The failure then goes through the container's error handling; since a retry
-can't fix it, consider registering it with
-`DefaultErrorHandler#addNotRetryableExceptions`.
+The listener method must accept a `ConsumerRecord<?, ?>` parameter, even if it
+doesn't use it: the library reads the key and the body off it (enforced at
+startup). The record's value must be the raw payload, a `String` or `byte[]`
+(`StringDeserializer`, Spring Boot's default, or `ByteArrayDeserializer`). The
+typed parameter is optional; without one you need no converter and read
+`record.value()`.
+
+A value already deserialized to an object (`JsonDeserializer`) can't be
+fingerprinted, so the delivery fails with `UnsupportedMessagePayloadException`
+and goes through the container's error handling. A `null` value (tombstone) is
+fingerprinted as empty.
 
 #### Kafka configuration
 
@@ -686,21 +707,49 @@ A collision or invalid/missing key republishes the message to
 If the send fails, the delivery fails too, so the message isn't lost. The template bean is optional at
 startup but needed the first time a delivery has to be dead-lettered: without one,
 that delivery fails with `IllegalStateException` and goes through the container's
-error handling instead of being skipped. Duplicates, in-progress
-deliveries and `WAIT` are covered in
+error handling instead of being skipped.
+
+**Deliveries to retry later.** When the store is down (`onStoreFailure = CLOSED`)
+or the key is still in progress, the listener isn't invoked and the delivery fails
+with a `RedeliverLaterException`. Spring Kafka's default error handler would retry
+it ten times within a few seconds and then skip the record, losing it. So the
+library registers an error handler that retries this exception every second until
+it goes through, and leaves every other failure to Spring Kafka's defaults.
+Meanwhile the partition waits: the records behind it are not processed.
+
+Spring Boot applies that handler to the container factory it configures. Yours has
+to cover `RedeliverLaterException` itself when:
+
+- **you declare your own `CommonErrorHandler` bean.** The library's is not
+  registered.
+- **you build the `ConcurrentKafkaListenerContainerFactory` yourself.** Call
+  `factory.setCommonErrorHandler(KafkaErrorHandlers.redeliverLaterWithoutLimit())`.
+- **you use Kafka transactions** (`spring.kafka.producer.transaction-id-prefix`).
+  The library's is not registered, because a transactional container handles
+  failures in its `AfterRollbackProcessor` instead. Give that a backoff that
+  outlasts a store outage and `lock-ttl`.
+
+Duplicates and `WAIT` are covered in
 [Shared messaging behavior](#55-shared-messaging-behavior).
 
 ### 5.3. RabbitMQ
 
 ```java
-@Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER)
+@Idempotent
 @RabbitListener(id = "orders-listener", queues = "orders")
-void onOrderCreated(org.springframework.amqp.core.Message message) {
-    orderService.create(message.getBody());
+void onOrderCreated(@Payload Order order, org.springframework.amqp.core.Message message) {
+    orderService.create(order);
+}
+
+@Bean
+JacksonJsonMessageConverter rabbitMessageConverter() {
+    return new JacksonJsonMessageConverter();   // converts an application/json body to Order
 }
 ```
 
-The listener method must accept a Spring AMQP `Message` parameter.
+The listener method must accept a Spring AMQP `Message` parameter, even if it
+doesn't use it. The typed parameter is optional; without one you need no converter
+and read `message.getBody()`.
 
 #### RabbitMQ configuration
 
@@ -721,22 +770,34 @@ message instead. Duplicates, in-progress deliveries and `WAIT` are covered in
 ### 5.4. JMS
 
 ```java
-@Idempotent(header = "IdempotencyKey")
+@Idempotent   // the key comes from the IdempotencyKey property
 @JmsListener(id = "orders-listener", destination = "orders")
-void onOrderCreated(jakarta.jms.Message message) throws JMSException {
-    orderService.create(message.getBody(String.class));
+void onOrderCreated(@Payload Order order, jakarta.jms.Message message) {
+    orderService.create(order);
+}
+
+@Bean
+JacksonJsonMessageConverter jmsMessageConverter() {
+    JacksonJsonMessageConverter converter = new JacksonJsonMessageConverter();
+    converter.setTargetType(MessageType.TEXT);
+    converter.setTypeIdPropertyName("type");                     // the property naming the payload type
+    converter.setTypeIdMappings(Map.of("order", Order.class));   // JMS doesn't infer it from the parameter
+    return converter;
 }
 ```
 
-The listener method must accept a `jakarta.jms.Message` parameter. The
+The listener method must accept a `jakarta.jms.Message` parameter, even if it
+doesn't use it. The typed parameter is optional; without one you need no converter
+and read `message.getBody(String.class)`. The converter only works if the producer
+sets the type property, as the same converter does when sending. The
 message must be a `TextMessage` or `BytesMessage`. Any other type
 (`ObjectMessage`, `MapMessage`, `StreamMessage`, or a body-less `Message`)
 can't be fingerprinted, and the delivery fails with
 `UnsupportedMessagePayloadException`.
 
-> Unlike the HTTP default header name, JMS property names must be
-  Java-identifier-like (JMS message-selector syntax forbids hyphens) — use
-  something like `IdempotencyKey` rather than `X-Idempotency-Key`.
+> The key property is `IdempotencyKey`, not `Idempotency-Key`: a JMS property
+  name must be a valid Java identifier, so it can't contain hyphens. A `header`
+  that breaks this rule fails startup.
 
 #### JMS configuration
 
@@ -783,25 +844,23 @@ HTTP behavior described in the [Web](#51-web) section:
   — for example, a Kafka consumer sitting still long enough to trigger a
   partition rebalance. Only `REJECT` is supported for every messaging
   transport.
-- **A delivery whose key is still in progress is failed, not acked.** The
-  listener isn't invoked. The advice throws `DeliveryInProgressException`, so
-  the broker redelivers the message: Kafka's error handler retries it,
-  RabbitMQ requeues it, and JMS rolls back for redelivery. The in-progress
-  holder may be a primary that crashed or couldn't reach the store to
-  release, leaving a stale lock until `lock-ttl`. Acking would drop what may
-  be the only copy of that message. Once the key resolves, the redelivery
-  either runs (the lock expired or was released) or is acked as an ordinary
-  duplicate (completed). **Give this exception a retry/backoff budget that
-  outlasts `lock-ttl`.** The container defaults don't, so with them a message
-  held by a stale lock ends up wherever your container sends exhausted
-  retries:
-  - **Kafka:** `DefaultErrorHandler` defaults to `FixedBackOff(0, 9)`, which
-    gives up within milliseconds. Configure a backoff whose total span
-    exceeds `lock-ttl` (it can be classified for this exception type).
-  - **RabbitMQ:** a thrown exception is requeued immediately, with no delay,
-    which makes a tight loop while the lock holds. Quorum queues
-    (RabbitMQ 4.x default delivery-limit 20) drop or dead-letter it almost at
-    once. Prefer a delayed retry: set
+- **A delivery that can't be decided yet is failed, not acked.** This happens
+  when its key is still in progress, and when the store is down with
+  `onStoreFailure = CLOSED` (the default). The listener isn't invoked. The
+  library throws a `RedeliverLaterException` (`DeliveryInProgressException` for
+  the first case) so that the message comes back. Acking would drop what may be
+  the only copy: the holder of the key may be a primary that crashed, leaving a
+  stale lock until `lock-ttl`. Once the key or the store is available again, the
+  redelivery runs the listener, or is acked as an ordinary duplicate.
+
+  **The retries must outlast `lock-ttl` and a store outage**, or the message ends
+  up wherever your container sends exhausted retries:
+  - **Kafka:** handled by the library with Spring Boot's own container factory.
+    See [5.2](#kafka-behavior) for the cases where you have to do it.
+  - **RabbitMQ:** a classic queue requeues the message until it goes through, but
+    with no delay: a tight loop, with a `WARN` per attempt during an outage.
+    Quorum queues (RabbitMQ 4.x default delivery-limit 20) drop or dead-letter it
+    almost at once. Prefer a delayed retry: set
     `spring.rabbitmq.listener.simple.default-requeue-rejected=false` (or
     `.direct.`, for that container type) and give the queue a dead-letter
     exchange into a TTL'd retry queue that routes back to it. Or raise the
@@ -809,29 +868,16 @@ HTTP behavior described in the [Web](#51-web) section:
   - **JMS:** redelivery relies on a transacted listener session (Spring
     Boot's default for `@JmsListener`). Plain `AUTO_ACKNOWLEDGE` doesn't
     redeliver. Set the broker's redelivery delay and max attempts (Artemis
-    defaults to 10 attempts with no delay) so they span `lock-ttl`.
+    defaults to 10 attempts with no delay).
+
+  If you can't configure this and a duplicate is harmless, use
+  `onStoreFailure = OPEN` on that listener: it then runs unprotected during an
+  outage.
 - **Terminal failures are dead-lettered, not turned into an HTTP status.** A
   missing/invalid key or a fingerprint collision routes the message to a
   dead-letter topic/queue instead of a `422`/`400` response — Kafka and JMS
   republish it themselves; RabbitMQ relies on the broker's own dead-letter
   configuration via a reject-without-requeue.
-- **A store outage with `onStoreFailure = CLOSED` (the default) never invokes the
-  listener.** The message is left un-acked, so the broker redelivers it. With
-  `OPEN` the listener runs unprotected. **With the container defaults, an outage
-  can exhaust the redeliveries and lose messages:**
-  - **Kafka:** `DefaultErrorHandler` gives up within milliseconds, then logs and
-    skips the record. Configure a backoff that outlasts an outage, or a
-    recoverer that publishes to a dead-letter topic.
-  - **RabbitMQ:** a classic queue requeues the message until the store recovers,
-    in a tight loop and with a `WARN` per attempt. A quorum queue drops or
-    dead-letters it at its delivery limit. The delayed retry described above
-    for in-progress keys avoids both.
-  - **JMS:** once the broker's redelivery attempts run out, the message goes
-    wherever the broker sends exhausted messages. Set the redelivery delay and
-    max attempts to outlast an outage.
-
-  If you can't configure this and a duplicate is harmless, use `OPEN` on that
-  listener.
 - **`@Transactional` on the listener commits before the key is completed**, on any
   store, so a failed commit leaves the key free and the redelivery runs again. This
   relies on the default transaction advice order
@@ -856,8 +902,9 @@ HTTP behavior described in the [Web](#51-web) section:
 | Concurrency      | Polling (~100ms + jitter)    | Polling (~100ms + jitter)                     | Native row lock, blocks until the holder commits/rolls back |
 | Production-ready | No — tests/prototypes only   | Yes                                           | Yes                                                         |
 
-Store choice is per endpoint/listener, not per application: register more
-than one store module and set `store` on each `@Idempotent` to pick, say,
+With a single store there is nothing to choose: every `@Idempotent` uses it.
+With several, the choice is per endpoint/listener: set `store` on an
+`@Idempotent`, or `idempotency.default-store` for those that don't, to pick, say,
 Redis for one handler and Postgres for another in the same service. Prefer
 each store's `QUALIFIER` constant over the bare string literal, so a typo
 fails to compile instead of failing at application startup:
@@ -865,7 +912,7 @@ fails to compile instead of failing at application startup:
 ```java
 import io.adzubla.blocks.idempotency.store.redis.RedisIdempotencyStore;
 
-@Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER, store = RedisIdempotencyStore.QUALIFIER)
+@Idempotent(store = RedisIdempotencyStore.QUALIFIER)
 public ResponseEntity<Receipt> sendEmail(@RequestBody EmailRequest request) {
 }
 ```
@@ -873,7 +920,7 @@ public ResponseEntity<Receipt> sendEmail(@RequestBody EmailRequest request) {
 ```java
 import io.adzubla.blocks.idempotency.store.postgres.PostgresIdempotencyStore;
 
-@Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER, store = PostgresIdempotencyStore.QUALIFIER)
+@Idempotent(store = PostgresIdempotencyStore.QUALIFIER)
 public ResponseEntity<Order> createOrder(@RequestBody OrderRequest request) {
 }
 ```
@@ -986,9 +1033,9 @@ CREATE INDEX ix_idempotency_expires_at ON idempotency_record (expires_at);
 ```
 
 When you upgrade the library, check the release notes for schema changes and
-add them as new migrations of your own. Without the table, the first idempotent
-request on the Postgres store fails with `relation "idempotency_record" does not
-exist`.
+add them as new migrations of your own. Without the table, the application
+fails to start. The check runs after your migrations; if the database can't be
+reached, it only logs a `WARN`.
 
 ```properties
 # upper bound a waiter blocks on the reservation row's native lock before giving up
@@ -997,8 +1044,6 @@ idempotency.postgres.lock-timeout=2s
 idempotency.postgres.cleanup.enabled=true
 # how often the sweep runs
 idempotency.postgres.cleanup.interval=5m
-# rows deleted per statement; a sweep repeats until a batch comes back short
-idempotency.postgres.cleanup.batch-size=1000
 ```
 
 **How the cleanup works.** Postgres has no native TTL, so a completed record
@@ -1013,10 +1058,9 @@ until a sweep deletes it.
   `@EnableScheduling`. The first sweep runs one `interval` after startup. After
   that, `interval` elapses between the end of one sweep and the start of the next.
 - **One sweep.** It deletes rows whose `expires_at` has passed, using the
-  database's clock, in batches of `batch-size`. Each batch is a short statement
+  database's clock, in batches of 1000. Each batch is a short statement
   committed on its own, which avoids one huge `DELETE` and the lock and WAL
-  spike that comes with it. The sweep repeats until a batch deletes fewer rows
-  than `batch-size`. The `expires_at` index keeps each batch cheap.
+  spike that comes with it. The sweep repeats until a batch comes back short. The `expires_at` index keeps each batch cheap.
 - **It never waits.** A batch uses `FOR UPDATE SKIP LOCKED`, so it skips any row
   another transaction holds: a reservation still open, or a row that a sweep on
   another instance is already deleting. A skipped row is deleted by the sweep
@@ -1065,6 +1109,13 @@ connection stall. To guard against it:
 database — creating an order row, for instance — and you want a real
 exactly-once guarantee rather than best-effort caching.
 
+**An error response undoes the handler's writes.** A `4xx` or `5xx` response
+rolls back like an exception does, because a retry will run the handler again.
+A `2xx` or `3xx` commits. So if you return `402` for a declined payment and want
+to keep a record of the attempt, write that record in its own transaction
+(`@Transactional(propagation = REQUIRES_NEW)` on the method that saves it, in
+another bean). It then survives, and each retry adds one.
+
 **A failed commit is reported, not hidden.** The handler's writes only
 become durable when the store commits, which happens after the handler has
 returned. With JPA, that is also when pending writes are flushed: unless the
@@ -1074,7 +1125,7 @@ constraint deferred to commit time, or a transaction marked rollback-only by
 an inner `@Transactional` call whose exception the handler caught. In every
 case the handler's writes and the reservation are rolled back together.
 
-Over HTTP the handler's buffered `2xx` is discarded, with every header set
+Over HTTP the handler's buffered response is discarded, with every header set
 while it ran, and the cause goes to your `@ControllerAdvice` (or any other
 `HandlerExceptionResolver`) as if the handler had thrown it. So a duplicate
 gets the same answer as without `@Idempotent`. If nothing handles the cause,
@@ -1129,12 +1180,12 @@ assume:
 | **Postgres store with an async handler** (`CompletableFuture`, `DeferredResult`, `Callable`, streaming, reactive return types) | **Application startup fails.** The reservation is the reserving thread's open transaction, which an async handler would leave behind. | Make the handler synchronous, or use Redis for that endpoint. |
 | **Side effect outside your database, needing a hard guarantee** (payment gateway, email) | Redis is best-effort. A Redis eviction, a handler that outlasts `lock-ttl`, or (with `onStoreFailure = OPEN`) a Redis outage lets a retry run the effect again. | Pass your own idempotency key to the downstream system as well. No store can make an external call exactly-once. |
 | **Exactly-once on Postgres, but the effect writes elsewhere** | The guarantee only covers writes made in the same database and transaction as the idempotency record. For an effect elsewhere, Postgres is no stronger than Redis. | Pick the store on other grounds (Redis doesn't hold a database connection for the whole handler) and pass your own key downstream. |
-| **Store outage** | With the default `onStoreFailure=CLOSED`, HTTP requests get a `503` and listeners don't run; messages can be lost unless the container retries or dead-letters them ([5.5](#55-shared-messaging-behavior)). With `OPEN`, handlers run unprotected, so duplicates are not prevented. | Keep `CLOSED` where a duplicate is worse than a `503`; set `OPEN` where it is harmless. |
+| **Store outage** | With the default `onStoreFailure=CLOSED`, HTTP requests get a `503` and listeners don't run. Kafka messages wait for the store; RabbitMQ and JMS ones can be lost if the broker gives up on redelivering them ([5.5](#55-shared-messaging-behavior)). With `OPEN`, handlers run unprotected, so duplicates are not prevented. | Keep `CLOSED` where a duplicate is worse than a `503`; set `OPEN` where it is harmless. |
 | **Large or streaming HTTP responses** | A response over `idempotency.max-body-size` (1MB) is not cached, so a duplicate gets `409 response_unavailable` instead of a replay. Every response is buffered in full before it is sent, whatever its size. | Don't mark such endpoints `@Idempotent`, or raise the limit if the response only needs to be replayable. |
 | **Request bodies over `idempotency.max-request-body-size`** (1MB) | Rejected with `413 request_too_large`, whichever key strategy you use. | Raise the limit, or send a smaller body. |
 | **Messaging: you want the original result replayed** | Messaging is dedupe-only. A duplicate is acked and skipped; nothing is cached or replayed. | Make the listener's effect observable elsewhere (a row, an event). |
 | **Messaging: `whenInProgress = WAIT`** | Rejected at startup. Only `REJECT` is supported. | Give in-progress deliveries a retry/backoff budget (see [5.5](#55-shared-messaging-behavior)). |
-| **Messaging: payloads already deserialized to objects** | The delivery fails with `UnsupportedMessagePayloadException`. Kafka needs a `String`/`byte[]` value, JMS a `TextMessage`/`BytesMessage`. | Use raw deserializers and deserialize inside the listener. |
+| **Messaging: payloads already deserialized to objects** | The delivery fails with `UnsupportedMessagePayloadException`. Kafka needs a `String`/`byte[]` value, JMS a `TextMessage`/`BytesMessage`. | Use a raw deserializer and a message converter ([8.4](#84-a-kafka-consumer-that-must-not-process-a-message-twice)). |
 | **Multipart or form requests** | A multipart body is not part of the fingerprint, so a different upload under the same key replays as a duplicate. `fieldPath` doesn't apply to a form body. | Use a header key. |
 | **Unauthenticated route with a body-field key** | Every anonymous caller shares one key space, so an ID can be probed from outside ([4.4](#44-choosing-an-idempotency-key)). | Use a header key, authenticate the route, or use unguessable IDs. |
 | **Postgres store under a retry storm** | Every in-flight request and every blocked duplicate holds a pooled connection ([6.4](#64-postgres)). | Size the pool for duplicates, keep `lock-timeout` short, prefer `REJECT`. |
@@ -1153,11 +1204,10 @@ unprotected when Redis is down. Give the handler a generous `lock-ttl`
 
 ```java
 @PostMapping("/payments")
-@Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER,
-        store = RedisIdempotencyStore.QUALIFIER,
+@Idempotent(store = RedisIdempotencyStore.QUALIFIER,
         onStoreFailure = Idempotent.OnStoreFailure.CLOSED)   // the default, explicit here
 ResponseEntity<Receipt> pay(@RequestBody PaymentRequest request,
-                            @RequestHeader("X-Idempotency-Key") String key) {
+                            @RequestHeader(Idempotent.IDEMPOTENCY_KEY_HEADER) String key) {
     return ResponseEntity.ok(gateway.charge(request, key));   // forward the key downstream
 }
 ```
@@ -1173,8 +1223,7 @@ the duplicate gets `409` with `Retry-After`.
 ```java
 @Transactional
 @PostMapping("/orders")
-@Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER,
-        store = PostgresIdempotencyStore.QUALIFIER,
+@Idempotent(store = PostgresIdempotencyStore.QUALIFIER,
         whenInProgress = Idempotent.WhenInProgress.WAIT)
 ResponseEntity<Order> create(@RequestBody OrderRequest request) {
     return ResponseEntity.status(201).body(orders.save(request));
@@ -1182,7 +1231,10 @@ ResponseEntity<Order> create(@RequestBody OrderRequest request) {
 ```
 
 Keep the handler synchronous, and size the connection pool for blocked
-duplicates ([6.4](#64-postgres)).
+duplicates ([6.4](#64-postgres)). Answering with an error status undoes the
+order: anything that must survive a `4xx` needs its own transaction
+([6.4](#64-postgres)). A redirect to the created order (`303`) commits and is
+replayed like a `201`.
 
 ### 8.3. A webhook you don't control (body-field key)
 
@@ -1204,22 +1256,28 @@ ResponseEntity<Void> onEvent(@RequestBody PaymentEvent event) {
 ### 8.4. A Kafka consumer that must not process a message twice
 
 With Redis this is best-effort; use the Postgres store when the effect is a write to
-the same database. Use raw deserializers, accept the `ConsumerRecord`, and give redelivery of
-in-progress messages a backoff longer than `lock-ttl`.
+the same database. The listener takes its typed payload plus the
+`ConsumerRecord`, which the library needs. Keep Spring Boot's default
+`StringDeserializer` and convert with a message converter, not with
+`JsonDeserializer`:
 
 ```java
-@Idempotent(header = "Idempotency-Key", store = RedisIdempotencyStore.QUALIFIER)
+@Idempotent(store = RedisIdempotencyStore.QUALIFIER)
 @KafkaListener(id = "orders-listener", topics = "orders")
-void onOrder(ConsumerRecord<String, String> record) {
-    orderService.create(record.value());
+void onOrder(@Payload Order order, ConsumerRecord<String, String> record) {
+    orderService.create(order);
 }
 
 @Bean
-DefaultErrorHandler kafkaErrorHandler() {
-    // retry DeliveryInProgressException for longer than idempotency.lock-ttl (30s)
-    return new DefaultErrorHandler(new FixedBackOff(5_000, 10));
+RecordMessageConverter kafkaMessageConverter() {
+    return new StringJacksonJsonMessageConverter();
 }
 ```
+
+A message that arrives during a Redis outage, or while its key is in progress,
+is retried until it goes through. That needs nothing else with Spring Boot's
+container factory; see [5.2](#kafka-behavior) if you have your own error handler
+or factory.
 
 ### 8.5. Retrying from a client
 
@@ -1233,18 +1291,18 @@ for (int attempt = 1; ; attempt++) {
         return response;
     }
     // Retry-After (a 409) means "in progress": wait, then resend the same key.
-    Thread.sleep(retryAfterMillis(response));
+    Thread.sleep(1_000L << (attempt - 1));          // 1s, 2s, 4s, 8s
 }
 ```
 
-Don't retry `409 response_unavailable` (the effect already ran) or `422
+`Retry-After` is always one second, so let the wait grow between attempts. Don't
+retry `409 response_unavailable` (the effect already ran) or `422
 collision` (a bug in the caller). A client can also branch on the body's `code`,
 such as `IDEMPOTENCY_IN_PROGRESS` ([Error response bodies](#error-response-bodies)).
 
 ## 9. Configuration reference
 
-Every setting has a default except `idempotency.default-store`, so a working
-setup needs only that one. Durations take Spring Boot formats (`30s`, `5m`,
+No setting is required: with one store registered, the defaults work. Durations take Spring Boot formats (`30s`, `5m`,
 `PT30S`; a bare number is milliseconds, see [3.3](#33-the-idempotent-annotation)) and sizes take `1MB`-style values.
 
 ### 9.1. Global settings
@@ -1255,18 +1313,16 @@ annotation always wins.
 
 | Property | Default | Applies to | Meaning |
 |----------|---------|------------|---------|
-| `idempotency.default-store` | none, **required** unless every `@Idempotent` sets `store` | all | Store qualifier (`redis`, `postgres`, or `in-memory` if you registered that store). Startup fails if it is empty and an `@Idempotent` doesn't set its own. |
+| `idempotency.default-store` | the only store registered | all | Store qualifier (`redis`, `postgres`, or `in-memory` if you registered that store). Needed only with several stores: startup then fails if it is empty and an `@Idempotent` doesn't set its own. |
 | `idempotency.default-ttl` | `24h` | all | How long a completed response is kept. |
-| `idempotency.default-on-store-failure` | `CLOSED` | all | `OPEN` or `CLOSED`. `DEFAULT` is not allowed here. |
-| `idempotency.default-when-in-progress` | `REJECT` | all | `REJECT` or `WAIT`. `DEFAULT` is not allowed here, and `WAIT` fails startup for messaging listeners. |
+| `idempotency.default-on-store-failure` | `CLOSED` | all | `OPEN` or `CLOSED`. `DEFAULT` fails startup. |
+| `idempotency.default-when-in-progress` | `REJECT` | all | `REJECT` or `WAIT`. `DEFAULT` fails startup, and so does `WAIT` for messaging listeners. |
 | `idempotency.lock-ttl` | `30s` | all | How long a reservation is held before an abandoned one is treated as gone. Set it above your slowest handler ([6.3](#63-redis)). |
 | `idempotency.wait-timeout` | `5s` | HTTP | How long a `WAIT` duplicate blocks for the first request's result before getting `409 timeout`. |
-| `idempotency.poll-interval` | `100ms` | HTTP | Delay between `WAIT` polls, plus up to 50ms of random jitter, for stores without a native blocking wait. Postgres ignores it. |
 | `idempotency.max-body-size` | `1MB` | HTTP | A response over this size is not cached, so a duplicate gets `409 response_unavailable`. It doesn't limit memory: the whole response is buffered either way. |
 | `idempotency.max-request-body-size` | `1MB` | HTTP | A request body over this size is rejected with `413 request_too_large` while buffering. |
 | `idempotency.key.max-length` | `255` | all | Longest accepted raw key. A longer key, or one outside the fixed charset `[A-Za-z0-9_.:-]`, is rejected (`400 key_invalid` / dead-lettered). |
 | `idempotency.scope.principal-enabled` | `true` | HTTP | Include the authenticated principal in the effective key. |
-| `idempotency.replay.header-name` | `Idempotency-Replayed` | HTTP | Header that flags a replayed response. |
 | `idempotency.replay.header-denylist` | `Date,Set-Cookie,traceparent,tracestate,X-Trace-Id` | HTTP | Headers not reproduced on a replay. Also applied to records stored before the list changed. `Set-Cookie` is never replayed, even if you remove it from this list. |
 | `idempotency.metrics.enabled` | `true` | all | Record the `idempotency.outcomes` counter ([10](#10-observability)). Needs a `MeterRegistry` bean. |
 
@@ -1278,7 +1334,6 @@ annotation always wins.
 | `idempotency.postgres.lock-timeout` | `2s` | How long a duplicate blocks on the reservation row's lock before giving up ([6.4](#64-postgres)). |
 | `idempotency.postgres.cleanup.enabled` | `true` | Run the scheduled sweep of expired rows. Disable it to sweep with your own job. |
 | `idempotency.postgres.cleanup.interval` | `5m` | Delay between sweeps. |
-| `idempotency.postgres.cleanup.batch-size` | `1000` | Rows deleted per statement. A sweep repeats until a batch comes back short. |
 | `idempotency.kafka.dead-letter-suffix` | `.DLT` | Appended to the source topic to form the dead-letter topic ([5.2](#52-kafka)). |
 | `idempotency.jms.dead-letter-suffix` | `.DLQ` | Appended to the source destination to form the dead-letter destination ([5.4](#54-jms)). |
 
@@ -1288,7 +1343,6 @@ in the broker ([5.3](#53-rabbitmq)).
 Example, for an HTTP service that uses Postgres and a longer reservation:
 
 ```properties
-idempotency.default-store=postgres
 idempotency.lock-ttl=60s
 idempotency.postgres.lock-timeout=1s
 ```
@@ -1362,10 +1416,11 @@ In the table, `...` stands for `io.adzubla.blocks.idempotency`.
 
 | Level | Logger (package) | What you see |
 |-------|------------------|--------------|
-| `INFO` | `...validation`, `...messaging.core.validation` | At startup, one line per `@Idempotent` endpoint or listener with its key strategy and store, then `Idempotency configuration valid: N @Idempotent endpoint(s) validated`. If this line is missing, nothing was registered ([12](#12-troubleshooting)). |
+| `INFO` | `...validation`, `...messaging.core.validation` | At startup, one line per `@Idempotent` endpoint or listener with its key strategy and store, and for HTTP also `Idempotency configuration valid: N @Idempotent endpoint(s) validated`. If the line for a handler is missing, it isn't protected ([12](#12-troubleshooting)). |
 | `WARN` | `...engine` | The store is unavailable and the request was failed open or closed. A store failure while completing or releasing a key (the response isn't cached, or the key stays reserved until `lock-ttl`). |
 | `WARN` | `...web` | `IdempotencyFilter is not in the filter chain`: responses can't be captured, so duplicates get `409 response_unavailable`. |
 | `WARN` | `...messaging.kafka`, `...messaging.rabbitmq`, `...messaging.jms` | The store is unavailable with `onStoreFailure=CLOSED`: the listener was not invoked and the message was left for redelivery. |
+| `WARN` | `...store.postgres` | At startup, `Could not check that the idempotency_record table exists`: the database was unreachable. |
 | `WARN` | `...store.redis` | The store is unreachable. Also `completion no-op ... reservation gone or superseded`: a handler outlasted `lock-ttl`, so its response wasn't cached ([6.3](#63-redis)). No metric records this, so alert on the log line. |
 | `WARN` | `...store.postgres` | The store is unreachable. A commit failed and the effect was rolled back. A reservation left unresolved on a thread was rolled back ([6.4](#64-postgres)). |
 | `ERROR` | `...web` | The Postgres commit failed after the handler succeeded, and the client got a `5xx` instead of the handler's response. |
@@ -1410,7 +1465,7 @@ non-JSON body is hashed as it is, at a fraction of the cost.
 | Postgres | 3 (reserve, write the response, commit) | 3 (reserve, read the record, commit), after waiting on the row lock, for up to `idempotency.postgres.lock-timeout`, if the first call is still in flight | a pooled connection and an open transaction |
 | In-memory | 0 | 0 | nothing |
 
-A non-2xx or a thrown exception replaces "complete" with "release": one round
+A `4xx`/`5xx` or a thrown exception replaces "complete" with "release": one round
 trip for Redis, a rollback for Postgres.
 
 ### 11.3. Memory in the application
@@ -1464,7 +1519,7 @@ long transaction. Besides holding a pooled connection ([6.4](#64-postgres)):
 
 `WAIT` is HTTP only (message listeners reject it at startup). A `WAIT` duplicate
 holds its request thread for up to `idempotency.wait-timeout` (5s). On Redis it
-polls the store about every `poll-interval` plus jitter (100–150ms by default),
+polls the store every 100–150ms,
 so a burst of waiting duplicates is a burst of reads. On Postgres it blocks on
 the row lock and holds a connection instead. Under heavy retry traffic, prefer
 `REJECT`: on Redis it costs one store call and frees the thread at once; on
@@ -1475,18 +1530,20 @@ Postgres it still waits on the row lock for up to
 
 | Symptom | Likely cause |
 |---------|--------------|
-| Application fails to start naming an `@Idempotent` handler | Both or neither of `header`/`fieldPath`, an invalid `ttl`, no store set or a `store` with no matching bean, `WAIT` on a messaging listener, a listener without a `ConsumerRecord`/`Message` parameter, or an async handler on the Postgres store. If the message says `@Idempotent has no effect here`, the method is not a controller handler or a listener method, or its messaging module is missing from the classpath. |
-| Every call executes the handler, with no errors | The `web` module is missing from the classpath, so `@Idempotent` on a controller is ignored; check the startup log for `Idempotency configuration valid: N @Idempotent endpoint(s) validated`. Or the caller sends no key and the handler has `keyRequired = false`, or the store is down and the handler has `onStoreFailure = OPEN` (`fail_open` metric, `WARN` logs). A missing store module fails startup instead. |
+| Application fails to start naming an `@Idempotent` handler | Both `header` and `fieldPath`, an invalid `fieldPath` or `ttl`, several stores and none chosen, a `store` with no matching bean, `WAIT` on a messaging listener, a listener without a `ConsumerRecord`/`Message` parameter, or an async handler on the Postgres store. If the message says `@Idempotent has no effect here`, the method is not a controller handler or a listener method, or its messaging module is missing from the classpath. |
+| Every call executes the handler, with no errors | The `web` module is missing from the classpath, so `@Idempotent` on a controller is ignored. Or there is no store module (and no store bean of yours), so the library is inactive. Check the startup log for `Idempotency configuration valid: N @Idempotent endpoint(s) validated`. Or the caller sends no key and the handler has `keyRequired = false`, or the store is down and the handler has `onStoreFailure = OPEN` (`fail_open` metric, `WARN` logs). |
 | Retries are not recognized as retries | The client generates a new key on each attempt, or the key comes from a field that differs between attempts. |
 | `422 collision` on a legitimate retry | The body or query string changed between attempts (including a timestamp inside the body), or a `fieldPath` value isn't unique per intent. |
 | `409 response_unavailable` | The response was over `idempotency.max-body-size`, or the capture filter isn't in the filter chain (`WARN` in the log). Not retryable. |
-| `400 key_required` | The request has no key and the handler requires one (`keyRequired = true`, the default). |
+| `400 key_required` | The request has no key and the handler requires one (`keyRequired = true`, the default). The default header is `Idempotency-Key`, without `X-`. |
 | `413 request_too_large` | The request body is over `idempotency.max-request-body-size`. |
 | `503 store_unavailable` | The store is unreachable and the handler has `onStoreFailure = CLOSED` (the default). |
 | `409 in_progress` that never clears | The first request is still running, or it crashed. The key frees itself once `lock-ttl` expires. |
 | `400 key_invalid` | The key is longer than `idempotency.key.max-length` or contains characters outside `[A-Za-z0-9_.:-]`. |
-| `relation "idempotency_record" does not exist` on the Postgres store | The table was never created. Add it to your migrations ([6.4](#64-postgres)). |
+| Startup fails with `Table idempotency_record does not exist` | The table was never created. Add it to your migrations ([6.4](#64-postgres)). |
 | Handler ran twice on Redis | `lock-ttl` is shorter than the handler (look for the `completion no-op` `WARN`), Redis lost the key (eviction), or Redis was down with `onStoreFailure = OPEN`. |
 | Every rejection is a `500` with no `Idempotency-Reject-Reason` | An application `@ControllerAdvice` with an `@ExceptionHandler(Exception.class)` runs before the library's and doesn't handle Spring's `ErrorResponseException`. Build it on `ResponseEntityExceptionHandler`, or handle `IdempotencyException` in it ([Error response bodies](#error-response-bodies)). |
 | `500` after a successful handler on Postgres | The commit failed, the effect was rolled back, and no `@ControllerAdvice` handled the cause, which the `ERROR` log shows. With JPA it is often a constraint violation flushed at commit: handle `DataIntegrityViolationException`. A retry re-executes ([6.4](#64-postgres)). |
-| Messages requeued in a tight loop (RabbitMQ), or dropped after a few quick retries (Kafka default error handler) | A delivery whose key is still in progress has no retry backoff longer than `lock-ttl`, or the store is down with `onStoreFailure = CLOSED` ([5.5](#55-shared-messaging-behavior)). |
+| Messages requeued in a tight loop (RabbitMQ) or dropped after a few quick retries | The key is still in progress, or the store is down with `onStoreFailure = CLOSED`, and the retries have no delay or run out too soon. On Kafka it means the library's error handler isn't in use ([5.5](#55-shared-messaging-behavior)). |
+| A Kafka partition stops advancing, with a retry every second | The same causes: the record waits for the store or for the key, at most `lock-ttl` for a stale lock ([5.2](#kafka-behavior)). |
+| A row the handler wrote is missing after it returned a `4xx` (Postgres) | An error response rolls the handler's writes back. Write what must survive in its own transaction ([6.4](#64-postgres)). |

@@ -1,51 +1,42 @@
 package io.adzubla.blocks.idempotency.metrics;
 
+import java.util.Locale;
+
 /**
- * Records the key idempotency outcomes (PRD user story 29): a replayed
- * response, a fingerprint collision (422), a concurrency conflict (409 -
- * REJECT, WAIT-timeout, or key-gone), a fail-open activation (store
- * unavailable, request let through unprotected), a fail-closed activation
- * (store unavailable, request rejected with 503 - the counterpart to
- * fail-open), a completed-but-not-replayable record (409, no {@code
- * Retry-After} - a response over {@code max-body-size}, or no capture filter in
- * the chain), and a skipped duplicate delivery (messaging: nothing to replay, so
- * the duplicate is acked and skipped).
- * The last three aren't in the original PRD list but share the same
- * store-failure-posture / completed-record branches as the four that are.
+ * Records the outcome of each {@code @Idempotent} call that didn't simply run.
  *
- * <p>Every method takes {@code route} and {@code handler} - the same identity
- * an {@link io.adzubla.blocks.idempotency.model.EffectiveKey} carries, minus
- * the principal/key value (too high-cardinality for a metric tag) - so an
- * outcome can be attributed to a specific endpoint/listener rather than only
- * the aggregate across the whole application.
+ * <p>{@code route} and {@code handler} are the same identity an {@link
+ * io.adzubla.blocks.idempotency.model.EffectiveKey} carries, minus the principal and key value
+ * (too high-cardinality for a metric tag), so an outcome can be attributed to a specific
+ * endpoint or listener.
  *
  * <p>Implementations may no-op when metrics are disabled ({@code
  * idempotency.metrics.enabled=false}) or no meter registry is available.
  */
+@FunctionalInterface
 public interface IdempotencyMetrics {
 
-    /** A completed record was replayed ({@code outcome=replay}). */
-    void recordReplay(String route, String handler);
+    void record(Outcome outcome, String route, String handler);
 
-    /** The key was reused with a different payload ({@code outcome=collision}). */
-    void recordCollision(String route, String handler);
+    enum Outcome {
+        /** A completed record was replayed. */
+        REPLAY,
+        /** The key was reused with a different payload. */
+        COLLISION,
+        /** A concurrent duplicate found the key in progress and was rejected or timed out. */
+        CONCURRENCY,
+        /** The store was unavailable and the call proceeded unprotected. */
+        FAIL_OPEN,
+        /** The store was unavailable and the call was refused. */
+        FAIL_CLOSED,
+        /** A completed record had no replayable response: it was over {@code max-body-size}, or never captured. */
+        RESPONSE_UNAVAILABLE,
+        /** A duplicate delivery of an already-processed key was skipped: the messaging counterpart of a replay. */
+        DUPLICATE_SKIPPED;
 
-    /** A concurrent duplicate found the key in progress and was rejected or timed out ({@code outcome=concurrency}). */
-    void recordConcurrency(String route, String handler);
-
-    /** The store was unavailable and the call proceeded unprotected ({@code outcome=fail_open}). */
-    void recordFailOpen(String route, String handler);
-
-    /** The store was unavailable and the call was refused ({@code outcome=fail_closed}). */
-    void recordFailClosed(String route, String handler);
-
-    /** A completed record had no replayable response ({@code outcome=response_unavailable}). */
-    void recordResponseUnavailable(String route, String handler);
-
-    /**
-     * A duplicate delivery of an already-processed key was skipped (the messaging
-     * counterpart of a replay: there is no response to replay). A routine outcome,
-     * not an error ({@code outcome=duplicate_skipped}).
-     */
-    void recordDuplicateSkipped(String route, String handler);
+        /** The value of the {@code outcome} metric tag, e.g. {@code fail_open}. */
+        public String tagValue() {
+            return name().toLowerCase(Locale.ROOT);
+        }
+    }
 }

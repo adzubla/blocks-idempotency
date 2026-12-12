@@ -34,6 +34,38 @@ public class CapturingHttpServletResponse extends HttpServletResponseWrapper {
         }
     }
 
+    @Override
+    public void sendRedirect(String location) throws IOException {
+        sendRedirect(location, SC_FOUND, true);
+    }
+
+    @Override
+    public void sendRedirect(String location, int status) throws IOException {
+        sendRedirect(location, status, true);
+    }
+
+    @Override
+    public void sendRedirect(String location, boolean clearBuffer) throws IOException {
+        sendRedirect(location, SC_FOUND, clearBuffer);
+    }
+
+    /**
+     * While capturing, only sets the status and {@code Location}. {@link ContentCachingResponseWrapper}
+     * would send the redirect at once, before the store has committed the effect it points to.
+     */
+    @Override
+    public void sendRedirect(String location, int status, boolean clearBuffer) throws IOException {
+        if (capture == null) {
+            super.sendRedirect(location, status, clearBuffer);
+            return;
+        }
+        if (clearBuffer) {
+            resetBuffer();
+        }
+        setStatus(status);
+        setHeader("Location", location);
+    }
+
     /** Sends the buffered body, if any was captured, to the client. */
     public void copyBodyToResponse() throws IOException {
         ContentCachingResponseWrapper current = capture;

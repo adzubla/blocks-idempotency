@@ -33,4 +33,31 @@ public final class IdempotencyStoreQualifiers {
         }
         return stores;
     }
+
+    /**
+     * The qualifier of the store an {@code @Idempotent} method uses: its own {@code store}, else the
+     * global default, else the only store there is.
+     *
+     * @param annotationStore   the annotation's {@code store}, empty if unset
+     * @param defaultStore      {@code idempotency.default-store}, empty if unset
+     * @param storesByQualifier the result of {@link #byQualifier}
+     * @return the qualifier, which may match no store when it was set explicitly
+     * @throws IllegalStateException if neither is set and there are several stores
+     */
+    public static String resolve(String annotationStore, String defaultStore, Map<String, IdempotencyStore> storesByQualifier) {
+        if (!annotationStore.isEmpty()) {
+            return annotationStore;
+        }
+        if (!defaultStore.isEmpty()) {
+            return defaultStore;
+        }
+        // A store is listed under its bean name and then its @Qualifier: the last one is the name to show.
+        Map<IdempotencyStore, String> nameByStore = new LinkedHashMap<>();
+        storesByQualifier.forEach((qualifier, store) -> nameByStore.put(store, qualifier));
+        if (nameByStore.size() != 1) {
+            throw new IllegalStateException("no store configured - set store on @Idempotent or idempotency.default-store to one of "
+                    + nameByStore.values());
+        }
+        return nameByStore.values().iterator().next();
+    }
 }

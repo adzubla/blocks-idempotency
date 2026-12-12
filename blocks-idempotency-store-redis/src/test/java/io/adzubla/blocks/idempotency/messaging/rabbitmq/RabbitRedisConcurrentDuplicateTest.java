@@ -78,7 +78,7 @@ class RabbitRedisConcurrentDuplicateTest {
         IdempotencyProperties properties = new IdempotencyProperties();
         properties.setDefaultStore(RedisIdempotencyStore.QUALIFIER);
         IdempotencyEngineRegistry engineRegistry = new IdempotencyEngineRegistry(Map.of(RedisIdempotencyStore.QUALIFIER, store),
-                properties.getPollInterval(), NoOpIdempotencyMetrics.INSTANCE);
+                properties.getDefaultStore(), NoOpIdempotencyMetrics.INSTANCE);
         RabbitIdempotencyAdvice advice = new RabbitIdempotencyAdvice(engineRegistry, properties);
 
         String idempotencyKey = "key-race-redis";

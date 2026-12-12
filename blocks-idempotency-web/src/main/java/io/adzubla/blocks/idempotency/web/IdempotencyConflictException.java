@@ -4,7 +4,6 @@ import io.adzubla.blocks.idempotency.engine.RejectReason;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 
-import java.time.Duration;
 
 /**
  * A concurrent duplicate found the key in-progress ({@code whenInProgress=REJECT}),
@@ -14,15 +13,14 @@ import java.time.Duration;
  */
 public final class IdempotencyConflictException extends IdempotencyException {
 
-    private final Duration retryAfter;
+    /**
+     * A constant: how long the first request still needs is unknown, and after {@code released} the key
+     * is already free. Sending the lock TTL made clients wait 30 s for requests that take one.
+     */
+    private static final String RETRY_AFTER_SECONDS = "1";
 
-    public IdempotencyConflictException(RejectReason reason, Duration retryAfter) {
+    public IdempotencyConflictException(RejectReason reason) {
         super(HttpStatus.CONFLICT, reason, "Idempotency conflict: " + reason.wireValue());
-        this.retryAfter = retryAfter;
-        getHeaders().set(HttpHeaders.RETRY_AFTER, String.valueOf(retryAfter.toSeconds()));
-    }
-
-    public Duration retryAfter() {
-        return retryAfter;
+        getHeaders().set(HttpHeaders.RETRY_AFTER, RETRY_AFTER_SECONDS);
     }
 }

@@ -12,16 +12,15 @@ class PollJitterTest {
 
     @Test
     void delayVariesAndNeverUndershootsPollInterval() {
-        Duration pollInterval = Duration.ofMillis(10);
-        Duration cap = pollInterval.plusMillis(60);
+        Duration cap = Duration.ofMillis(PollJitter.POLL_INTERVAL_MILLIS + 60);
 
         Set<Long> observedDelaysMillis = new HashSet<>();
         for (int i = 0; i < 20; i++) {
             long start = System.nanoTime();
-            PollJitter.sleep(pollInterval, cap);
+            PollJitter.sleep(cap);
             long elapsedMillis = (System.nanoTime() - start) / 1_000_000;
             observedDelaysMillis.add(elapsedMillis);
-            assertThat(elapsedMillis).isGreaterThanOrEqualTo(pollInterval.toMillis());
+            assertThat(elapsedMillis).isGreaterThanOrEqualTo(PollJitter.POLL_INTERVAL_MILLIS);
         }
 
         // Real jitter means 20 samples shouldn't all collapse to one delay.
@@ -30,11 +29,10 @@ class PollJitterTest {
 
     @Test
     void neverSleepsPastTheGivenCap() {
-        Duration pollInterval = Duration.ofMillis(200);
         Duration cap = Duration.ofMillis(30);
 
         long start = System.nanoTime();
-        PollJitter.sleep(pollInterval, cap);
+        PollJitter.sleep(cap);
         long elapsedMillis = (System.nanoTime() - start) / 1_000_000;
 
         assertThat(elapsedMillis).isLessThan(cap.toMillis() + 20);

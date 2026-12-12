@@ -6,7 +6,6 @@ import io.adzubla.blocks.idempotency.config.IdempotencyProperties;
 import io.adzubla.blocks.idempotency.store.IdempotencyStore;
 import io.adzubla.blocks.idempotency.store.InMemoryIdempotencyStore;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
@@ -26,8 +25,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@link AbstractMessagingListenerValidator}, driven through a minimal
  * concrete subclass ({@link TestListenerValidator}) keyed off a broker-free
  * {@code @TestListener} marker - the shared {@code header}/{@code
- * fieldPath}/{@code ttl}/{@code store}/WAIT checks and the bean-scanning
- * mechanism are exercised once here, so the per-broker validator tests only
+ * fieldPath}/{@code ttl}/{@code store}/WAIT checks
+ * are exercised once here, so the per-broker validator tests only
  * need to prove their own seams (the listener marker, the message-parameter
  * signature check, the WAIT wording). Mirrors the broker validators' "context
  * fails to start for each misconfiguration" style via an {@link
@@ -60,19 +59,18 @@ class AbstractMessagingListenerValidatorTest {
 
     @Test
     void whenInProgressGlobalDefaultLeftAsTheSentinelFailsStartup() {
-        runner.withPropertyValues("idempotency.default-when-in-progress=DEFAULT")
-                .withUserConfiguration(DefaultWhenInProgressListener.class)
-                .run(context -> {
-                    assertThat(context).hasFailed();
-                    assertThat(context.getStartupFailure()).hasMessageContaining("default-when-in-progress").hasMessageContaining("DEFAULT");
-                });
+        runner.withPropertyValues("idempotency.default-when-in-progress=DEFAULT").run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).rootCause().hasMessage("idempotency.default-when-in-progress must not be DEFAULT");
+        });
     }
 
     @Test
-    void noStoreConfiguredFailsStartup() {
+    void severalStoresAndNoDefaultFailStartup() {
         new ApplicationContextRunner()
                 .withUserConfiguration(AutoConfig.class, ValidatorConfig.class, ValidListener.class)
                 .withBean("in-memory", IdempotencyStore.class, InMemoryIdempotencyStore::new)
+                .withBean("other", IdempotencyStore.class, InMemoryIdempotencyStore::new)
                 .run(context -> {
                     assertThat(context).hasFailed();
                     assertThat(context.getStartupFailure())
@@ -85,16 +83,13 @@ class AbstractMessagingListenerValidatorTest {
     void bothHeaderAndFieldPathSetFailsStartup() {
         runner.withUserConfiguration(BothHeaderAndFieldPathListener.class).run(context -> {
             assertThat(context).hasFailed();
-            assertThat(context.getStartupFailure()).hasMessageContaining("exactly one").hasMessageContaining("both");
+            assertThat(context.getStartupFailure()).hasMessageContaining("not both");
         });
     }
 
     @Test
-    void neitherHeaderNorFieldPathSetFailsStartup() {
-        runner.withUserConfiguration(NeitherHeaderNorFieldPathListener.class).run(context -> {
-            assertThat(context).hasFailed();
-            assertThat(context.getStartupFailure()).hasMessageContaining("exactly one").hasMessageContaining("neither");
-        });
+    void neitherHeaderNorFieldPathSetUsesTheDefaultHeader() {
+        runner.withUserConfiguration(NeitherHeaderNorFieldPathListener.class).run(context -> assertThat(context).hasNotFailed());
     }
 
     @Test
@@ -145,15 +140,15 @@ class AbstractMessagingListenerValidatorTest {
     @Configuration(proxyBeanMethods = false)
     static class ValidatorConfig {
         @Bean
-        TestListenerValidator testListenerValidator(ConfigurableListableBeanFactory beanFactory, IdempotencyProperties properties) {
-            return new TestListenerValidator(beanFactory, properties);
+        TestListenerValidator testListenerValidator(IdempotencyProperties properties) {
+            return new TestListenerValidator(properties);
         }
     }
 
     /** Broker-free specialization: keys off {@code @TestListener} and skips the (broker-specific) signature check. */
     static class TestListenerValidator extends AbstractMessagingListenerValidator {
-        TestListenerValidator(ConfigurableListableBeanFactory beanFactory, IdempotencyProperties properties) {
-            super(beanFactory, properties);
+        TestListenerValidator(IdempotencyProperties properties) {
+            super(properties);
         }
 
         @Override
@@ -162,7 +157,7 @@ class AbstractMessagingListenerValidatorTest {
         }
 
         @Override
-        protected void validateSignature(Method method) {
+        protected void validateListener(Method method, Idempotent annotation) {
             // The message-parameter check is broker-specific; the broker validator tests cover it.
         }
 

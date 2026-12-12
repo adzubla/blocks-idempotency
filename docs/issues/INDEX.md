@@ -184,3 +184,23 @@ against the code here. 069 implements
 | # | Slice | Type | Blocked by |
 |---|-------|------|-----------|
 | [071](071-design-decisions-review.md) | Review against the design decisions: silent gaps and over-built parts | AFK | — |
+
+## Batch 12 — simplify usage (2026-12-12)
+
+From a review of how the library is used. 072–074 lose data or protection without a clear
+sign, so they come first. 075–079 change defaults or public API and are cheapest before the
+first release.
+
+| # | Slice | Type | Blocked by |
+|---|-------|------|-----------|
+| [072](072-kafka-outage-skips-messages.md) | Kafka: a short store outage or a stale lock skips messages with the default error handler | AFK | — |
+| [073](073-redirects-release-the-key.md) | A `3xx` counts as a failure: on Postgres the handler's writes are rolled back | AFK | — |
+| [074](074-configuration-mistakes-fail-at-startup.md) | Invalid `fieldPath`, `DEFAULT` as a global default, hyphenated JMS header and missing Postgres table should fail startup | AFK | — |
+| [075](075-default-header-name.md) | Use one default header name everywhere: `Idempotency-Key` | AFK | — |
+| [076](076-bare-idempotent-annotation.md) | A bare `@Idempotent` uses the default header | AFK | 075 |
+| [077](077-single-store-needs-no-default-store.md) | Don't require `idempotency.default-store` when there is only one store | AFK | — |
+| [078](078-bom-and-shorter-dependency-list.md) | BOM, and drop `core` from the dependencies a user has to add | AFK | — |
+| [079](079-retry-after-too-long.md) | `Retry-After` is always `lock-ttl` (30 s), even when the key is already free | AFK | — |
+| [080](080-document-typed-listener-payloads.md) | Document (and test) typed payloads in listeners | AFK | — |
+| [081](081-remove-rarely-needed-settings.md) | Remove `poll-interval`, `replay.header-name` and `postgres.cleanup.batch-size` | AFK | — |
+| [082](082-merge-startup-scans-and-metrics-methods.md) | Internals: one startup scan for listeners, one metrics method | AFK | 074 |

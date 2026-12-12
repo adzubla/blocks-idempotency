@@ -4,18 +4,22 @@ import io.adzubla.blocks.idempotency.config.IdempotencyAutoConfiguration;
 import io.adzubla.blocks.idempotency.config.IdempotencyProperties;
 import io.adzubla.blocks.idempotency.engine.IdempotencyEngineRegistry;
 import io.adzubla.blocks.idempotency.messaging.kafka.KafkaDeadLetterPublisher;
+import io.adzubla.blocks.idempotency.messaging.kafka.KafkaErrorHandlers;
 import io.adzubla.blocks.idempotency.messaging.kafka.KafkaIdempotencyAdvice;
 import io.adzubla.blocks.idempotency.messaging.kafka.validation.KafkaIdempotentListenerValidator;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureAfter;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.listener.CommonErrorHandler;
+import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.kafka.transaction.KafkaAwareTransactionManager;
 
 /**
  * Kafka messaging auto-configuration: registers the {@link
@@ -43,7 +47,8 @@ import org.springframework.kafka.core.KafkaTemplate;
  */
 @AutoConfiguration
 @ConditionalOnClass(KafkaListener.class)
-@AutoConfigureAfter(IdempotencyAutoConfiguration.class)
+@AutoConfigureAfter(value = IdempotencyAutoConfiguration.class,
+        name = "org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration")
 @ConditionalOnBean(IdempotencyEngineRegistry.class)
 @EnableConfigurationProperties(IdempotencyKafkaProperties.class)
 public class IdempotencyKafkaAutoConfiguration {
@@ -62,8 +67,19 @@ public class IdempotencyKafkaAutoConfiguration {
     }
 
     @Bean
-    public KafkaIdempotentListenerValidator kafkaIdempotentListenerValidator(ConfigurableListableBeanFactory beanFactory,
-            IdempotencyProperties properties) {
-        return new KafkaIdempotentListenerValidator(beanFactory, properties);
+    public KafkaIdempotentListenerValidator kafkaIdempotentListenerValidator(IdempotencyProperties properties) {
+        return new KafkaIdempotentListenerValidator(properties);
+    }
+
+    /**
+     * Spring Boot hands the single {@code CommonErrorHandler} bean to the container factory it
+     * configures. Not registered when the application has its own, or uses Kafka transactions: such
+     * a container has no error handler by default, but an {@code AfterRollbackProcessor}, and
+     * giving it one would change how every listener's failures are handled.
+     */
+    @Bean
+    @ConditionalOnMissingBean({CommonErrorHandler.class, KafkaAwareTransactionManager.class})
+    public DefaultErrorHandler idempotencyKafkaErrorHandler() {
+        return KafkaErrorHandlers.redeliverLaterWithoutLimit();
     }
 }

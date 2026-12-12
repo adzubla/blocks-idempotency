@@ -1,12 +1,14 @@
 package io.adzubla.blocks.idempotency.messaging.core;
 
+import io.adzubla.blocks.idempotency.annotation.Idempotent;
+
 import java.util.Optional;
 
 /**
  * The broker-specific seam {@link AbstractMessagingIdempotencyAdvice} drives
  * one intercepted delivery through. Everything the broker-neutral decision
- * skeleton needs to read from a delivery, plus the two terminal actions whose
- * <em>mechanism</em> is genuinely broker-specific ({@link #deadLetter} and {@link #failClosed}), live behind this interface;
+ * skeleton needs to read from a delivery, plus the one action whose
+ * <em>mechanism</em> is genuinely broker-specific ({@link #deadLetter}), live behind this interface;
  * the skeleton itself is transport-agnostic.
  *
  * <p>A fresh instance is built per intercepted invocation (see {@link
@@ -37,6 +39,11 @@ public interface MessageDelivery {
      */
     byte[] body();
 
+    /** The header the key is read from when the annotation sets neither {@code header} nor {@code fieldPath}. */
+    default String defaultHeader() {
+        return Idempotent.IDEMPOTENCY_KEY_HEADER;
+    }
+
     /** Resolves the raw key from the named broker header, absent if missing or blank (broker-specific header shape). */
     Optional<String> resolveHeaderKey(String headerName);
 
@@ -51,13 +58,4 @@ public interface MessageDelivery {
      * @param value  the offending key value, or {@code "n/a"} when no key was resolvable
      */
     Object deadLetter(String reason, String value) throws Throwable;
-
-    /**
-     * Terminal action when the store is unavailable and the resolved posture is {@code
-     * onStoreFailure=CLOSED}: transient infrastructure trouble, not a poison message, so the
-     * listener is not invoked and the delivery is handed back to the broker. Every broker throws
-     * {@link IllegalStateException}, leaving the message un-acked: the Kafka container retries it,
-     * RabbitMQ requeues it, and JMS rolls the session back. Always throws — never returns normally.
-     */
-    Object failClosed() throws Throwable;
 }

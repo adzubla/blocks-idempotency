@@ -32,7 +32,7 @@ class IdempotencyEngineWaitInterruptTest {
         // A primary holds the key IN_PROGRESS, so a same-fingerprint duplicate
         // takes the WAIT path rather than proceeding or colliding.
         store.reserve(key, "fp", lockTtl);
-        IdempotencyEngine engine = new IdempotencyEngine(store, Duration.ofSeconds(5), NoOpIdempotencyMetrics.INSTANCE);
+        IdempotencyEngine engine = new IdempotencyEngine(store, NoOpIdempotencyMetrics.INSTANCE);
 
         Thread.currentThread().interrupt();
         try {
@@ -40,7 +40,7 @@ class IdempotencyEngineWaitInterruptTest {
             EngineDecision decision = engine.before(key, "fp", lockTtl, OnStoreFailure.OPEN, WhenInProgress.WAIT, Duration.ofSeconds(30));
             long elapsedMillis = (System.nanoTime() - start) / 1_000_000;
 
-            assertThat(decision).isEqualTo(new EngineDecision.Reject(RejectReason.TIMEOUT, lockTtl));
+            assertThat(decision).isEqualTo(new EngineDecision.Reject(RejectReason.TIMEOUT));
             assertThat(elapsedMillis).isLessThan(1_000); // returned on the interrupt, not after waitTimeout
             // The interrupt must remain observable to the caller, not be swallowed.
             assertThat(Thread.currentThread().isInterrupted()).isTrue();

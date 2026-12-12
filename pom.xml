@@ -32,6 +32,7 @@
     </properties>
 
     <modules>
+        <module>blocks-idempotency-bom</module>
         <module>blocks-idempotency-core</module>
         <module>blocks-idempotency-web</module>
         <module>blocks-idempotency-store-redis</module>
@@ -84,6 +85,11 @@
             <dependency>
                 <groupId>io.adzubla.blocks</groupId>
                 <artifactId>blocks-idempotency-store-redis</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.adzubla.blocks</groupId>
+                <artifactId>blocks-idempotency-store-postgres</artifactId>
                 <version>${project.version}</version>
             </dependency>
         </dependencies>

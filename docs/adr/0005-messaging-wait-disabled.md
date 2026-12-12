@@ -93,3 +93,16 @@ Reasoning:
 - `RELEASED`/`TIMEOUT` never appear in the messaging action-mapping table
   (`docs/prd/messaging-extension.md` §5) as a result — only relevant again
   if this decision is revisited.
+- **Amended (2026-12-12, issue 072): one exception means "redeliver later", and
+  Kafka retries it by default.** `DeliveryInProgressException` and the failure for a
+  store outage with `onStoreFailure=CLOSED` now share the type
+  `RedeliverLaterException`, so a container's retry policy can single out both. Spring
+  Kafka's default error handler gives up after ten quick attempts and skips the
+  record, so with the defaults a fail-closed posture lost messages. The Kafka module
+  therefore registers a `DefaultErrorHandler` that retries this exception every second
+  without limit and treats every other failure as Spring Kafka does. The price is that
+  the partition waits. It is not registered when the application has its own
+  `CommonErrorHandler`, nor with Kafka transactions, where the container's
+  `AfterRollbackProcessor` handles failures and an error handler would change that for
+  every listener. RabbitMQ and JMS keep the broker's redelivery settings, which are
+  not the library's to change.

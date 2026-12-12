@@ -2,6 +2,7 @@ package io.adzubla.blocks.idempotency.web;
 
 import io.adzubla.blocks.idempotency.annotation.Idempotent;
 import io.adzubla.blocks.idempotency.metrics.IdempotencyMetrics;
+import io.adzubla.blocks.idempotency.metrics.IdempotencyMetrics.Outcome;
 import io.adzubla.blocks.idempotency.store.IdempotencyStore;
 import io.adzubla.blocks.idempotency.store.InMemoryIdempotencyStore;
 import org.junit.jupiter.api.Test;
@@ -52,7 +53,7 @@ class MetricRouteEndToEndTest {
                     .andExpect(content().string("paid " + id));
         }
 
-        verify(metrics, times(2)).recordReplay("/orders/{id}/payment", "POST");
+        verify(metrics, times(2)).record(Outcome.REPLAY, "/orders/{id}/payment", "POST");
         verifyNoMoreInteractions(metrics);
     }
 

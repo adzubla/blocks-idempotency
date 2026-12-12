@@ -43,6 +43,6 @@ class ResponseReplayerTest {
     }
 
     private void replay(Map<String, List<String>> headers, String... denylist) throws Exception {
-        ResponseReplayer.replay(response, new CachedResponse(201, headers, null), REPLAYED, denylist);
+        ResponseReplayer.replay(response, new CachedResponse(201, headers, null), denylist);
     }
 }

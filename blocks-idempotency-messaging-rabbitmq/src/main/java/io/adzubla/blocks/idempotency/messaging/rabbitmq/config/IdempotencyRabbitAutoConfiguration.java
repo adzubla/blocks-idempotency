@@ -6,7 +6,6 @@ import io.adzubla.blocks.idempotency.engine.IdempotencyEngineRegistry;
 import io.adzubla.blocks.idempotency.messaging.rabbitmq.RabbitIdempotencyAdvice;
 import io.adzubla.blocks.idempotency.messaging.rabbitmq.validation.RabbitIdempotentListenerValidator;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureAfter;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -43,8 +42,7 @@ public class IdempotencyRabbitAutoConfiguration {
     }
 
     @Bean
-    public RabbitIdempotentListenerValidator rabbitIdempotentListenerValidator(ConfigurableListableBeanFactory beanFactory,
-            IdempotencyProperties properties) {
-        return new RabbitIdempotentListenerValidator(beanFactory, properties);
+    public RabbitIdempotentListenerValidator rabbitIdempotentListenerValidator(IdempotencyProperties properties) {
+        return new RabbitIdempotentListenerValidator(properties);
     }
 }

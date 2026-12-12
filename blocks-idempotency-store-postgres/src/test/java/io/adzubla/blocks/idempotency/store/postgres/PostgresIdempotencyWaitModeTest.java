@@ -31,14 +31,10 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Proves {@link PostgresIdempotencyStore#await} genuinely blocks on the row's
- * own lock rather than falling back to the generic poll every other store
- * uses: {@code waiterEngine} is configured with a poll interval bigger than
- * {@code WAIT_TIMEOUT} itself, so if {@code await()} were the inherited
- * default it would sleep out almost the entire wait budget before its first
- * {@code find()} check. Resolving promptly instead - close to the primary's
- * real completion delay - proves the native row-lock wait, not a lucky poll,
- * is what unblocked it.
+ * Covers {@link PostgresIdempotencyStore#await}, which blocks on the row's own lock
+ * rather than polling like every other store: the primary's uncommitted row is
+ * invisible to a {@code find()}, so the inherited default would report the key as
+ * released at once instead of waiting for the primary's response.
  *
  * <p>{@code waiterStore} is given a short {@code lockTimeout} so its own
  * contended {@code reserve()} gives up quickly and falls through to {@code
@@ -54,7 +50,6 @@ class PostgresIdempotencyWaitModeTest {
     private static final Duration WAIT_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration PRIMARY_COMPLETION_DELAY = Duration.ofMillis(300);
     private static final Duration WAITER_RESERVE_LOCK_TIMEOUT = Duration.ofMillis(100);
-    private static final Duration IMPLAUSIBLY_LONG_POLL_INTERVAL = Duration.ofSeconds(10);
 
     @Container
     private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine");
@@ -88,8 +83,8 @@ class PostgresIdempotencyWaitModeTest {
     void setUp() {
         primaryStore = new PostgresIdempotencyStore(new JdbcTemplate(dataSource), transactionManager, LOCK_TTL);
         waiterStore = new PostgresIdempotencyStore(new JdbcTemplate(dataSource), transactionManager, WAITER_RESERVE_LOCK_TIMEOUT);
-        primaryEngine = new IdempotencyEngine(primaryStore, Duration.ofMillis(100), NoOpIdempotencyMetrics.INSTANCE);
-        waiterEngine = new IdempotencyEngine(waiterStore, IMPLAUSIBLY_LONG_POLL_INTERVAL, NoOpIdempotencyMetrics.INSTANCE);
+        primaryEngine = new IdempotencyEngine(primaryStore, NoOpIdempotencyMetrics.INSTANCE);
+        waiterEngine = new IdempotencyEngine(waiterStore, NoOpIdempotencyMetrics.INSTANCE);
     }
 
     @AfterEach
@@ -124,10 +119,7 @@ class PostgresIdempotencyWaitModeTest {
 
             assertThat(waiterDecision).isInstanceOf(EngineDecision.Replay.class);
             assertThat(((EngineDecision.Replay) waiterDecision).response()).isEqualTo(response);
-            // Resolved close to the primary's own completion delay, nowhere
-            // near the implausibly long poll interval (which the default
-            // polling await() would have slept through first) - proves the
-            // row lock, not a poll, is what unblocked this.
+            // Close to the primary's own completion delay, nowhere near the wait timeout.
             assertThat(elapsed).isLessThan(Duration.ofSeconds(2));
         } finally {
             executor.shutdown();

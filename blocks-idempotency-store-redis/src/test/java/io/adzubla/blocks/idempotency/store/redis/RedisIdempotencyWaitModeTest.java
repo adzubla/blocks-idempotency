@@ -63,7 +63,7 @@ class RedisIdempotencyWaitModeTest {
         StringRedisTemplate redisTemplate = new StringRedisTemplate(connectionFactory);
         redisTemplate.afterPropertiesSet();
         RedisIdempotencyStore store = new RedisIdempotencyStore(redisTemplate, "idempotency-wait-test:");
-        IdempotencyEngine engine = new IdempotencyEngine(store, Duration.ofMillis(100), NoOpIdempotencyMetrics.INSTANCE);
+        IdempotencyEngine engine = new IdempotencyEngine(store, NoOpIdempotencyMetrics.INSTANCE);
         EffectiveKey key = new EffectiveKey("/orders", "POST", "", "wait-1");
         CachedResponse response = new CachedResponse(201, Map.of(), "{\"id\":1}".getBytes());
 

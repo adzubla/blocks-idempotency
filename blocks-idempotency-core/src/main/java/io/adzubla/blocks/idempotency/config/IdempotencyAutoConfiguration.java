@@ -66,7 +66,7 @@ public class IdempotencyAutoConfiguration {
     @Bean
     public IdempotencyEngineRegistry idempotencyEngineRegistry(ConfigurableListableBeanFactory beanFactory, IdempotencyProperties properties,
             IdempotencyMetrics metrics) {
-        return new IdempotencyEngineRegistry(IdempotencyStoreQualifiers.byQualifier(beanFactory), properties.getPollInterval(), metrics);
+        return new IdempotencyEngineRegistry(IdempotencyStoreQualifiers.byQualifier(beanFactory), properties.getDefaultStore(), metrics);
     }
 
     @Bean

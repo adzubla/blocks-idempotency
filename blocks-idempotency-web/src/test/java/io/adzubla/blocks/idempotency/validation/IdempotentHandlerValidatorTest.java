@@ -41,16 +41,13 @@ class IdempotentHandlerValidatorTest {
     void bothHeaderAndFieldPathSetFailsStartup() {
         runner.withUserConfiguration(BothHeaderAndFieldPathController.class).run(context -> {
             assertThat(context).hasFailed();
-            assertThat(context.getStartupFailure()).hasMessageContaining("exactly one").hasMessageContaining("both");
+            assertThat(context.getStartupFailure()).hasMessageContaining("not both");
         });
     }
 
     @Test
-    void neitherHeaderNorFieldPathSetFailsStartup() {
-        runner.withUserConfiguration(NeitherHeaderNorFieldPathController.class).run(context -> {
-            assertThat(context).hasFailed();
-            assertThat(context.getStartupFailure()).hasMessageContaining("exactly one").hasMessageContaining("neither");
-        });
+    void neitherHeaderNorFieldPathSetUsesTheDefaultHeader() {
+        runner.withUserConfiguration(NeitherHeaderNorFieldPathController.class).run(context -> assertThat(context).hasNotFailed());
     }
 
     @Test
@@ -72,16 +69,42 @@ class IdempotentHandlerValidatorTest {
     }
 
     @Test
-    void noStoreConfiguredFailsStartup() {
+    void severalStoresAndNoDefaultFailStartupNamingThem() {
         new WebApplicationContextRunner()
                 .withUserConfiguration(AutoConfig.class, ValidController.class)
                 .withBean("redis", IdempotencyStore.class, InMemoryIdempotencyStore::new)
+                .withUserConfiguration(QualifierAnnotatedStoreConfig.class)
                 .run(context -> {
                     assertThat(context).hasFailed();
                     assertThat(context.getStartupFailure())
                             .hasMessageContaining("no store configured")
-                            .hasMessageContaining("idempotency.default-store");
+                            .hasMessageContaining("idempotency.default-store")
+                            .hasMessageContaining("[redis, postgres]");
                 });
+    }
+
+    @Test
+    void theOnlyStoreIsUsedWhenNoneIsConfigured() {
+        new WebApplicationContextRunner()
+                .withUserConfiguration(AutoConfig.class, ValidController.class, QualifierAnnotatedStoreConfig.class)
+                .run(context -> assertThat(context).hasNotFailed());
+    }
+
+    @Test
+    void aFieldPathThatIsInvalidOrCanMatchSeveralValuesFailsStartup() {
+        runner.withUserConfiguration(InvalidFieldPathController.class).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).hasMessageContaining("'$.[id' is not a valid JSONPath");
+        });
+        runner.withUserConfiguration(SeveralValuesFieldPathController.class).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).hasMessageContaining("'$..id' can match several values");
+        });
+    }
+
+    @Test
+    void aFieldPathWithAnArrayIndexStartsNormally() {
+        runner.withUserConfiguration(ArrayIndexFieldPathController.class).run(context -> assertThat(context).hasNotFailed());
     }
 
     @Test
@@ -173,6 +196,33 @@ class IdempotentHandlerValidatorTest {
     static class NeitherHeaderNorFieldPathController {
         @Idempotent
         @GetMapping("/neither")
+        ResponseEntity<Void> handle() {
+            return ResponseEntity.ok().build();
+        }
+    }
+
+    @RestController
+    static class InvalidFieldPathController {
+        @Idempotent(fieldPath = "$.[id")
+        @PostMapping("/bad-path")
+        ResponseEntity<Void> handle() {
+            return ResponseEntity.ok().build();
+        }
+    }
+
+    @RestController
+    static class SeveralValuesFieldPathController {
+        @Idempotent(fieldPath = "$..id")
+        @PostMapping("/several")
+        ResponseEntity<Void> handle() {
+            return ResponseEntity.ok().build();
+        }
+    }
+
+    @RestController
+    static class ArrayIndexFieldPathController {
+        @Idempotent(fieldPath = "$.items[0].id")
+        @PostMapping("/array-index")
         ResponseEntity<Void> handle() {
             return ResponseEntity.ok().build();
         }

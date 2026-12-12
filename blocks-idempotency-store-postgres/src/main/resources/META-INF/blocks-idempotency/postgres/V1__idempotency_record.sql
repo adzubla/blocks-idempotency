@@ -38,7 +38,7 @@ CREATE TABLE idempotency_record (
     -- fresh one (stale expires_at) can't act on a record it no longer owns.
     reservation_token VARCHAR(36) NOT NULL,
 
-    -- Cached response (2xx only). Under ADR 0003 a committed row always has
+    -- Cached response (2xx or 3xx). Under ADR 0003 a committed row always has
     -- response_status set (it commits together with the response UPDATE, in
     -- the same transaction as the reservation) - NULL here only ever appears
     -- transiently, while the owning reservation's transaction is still open.

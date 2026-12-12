@@ -10,11 +10,10 @@ package io.adzubla.blocks.idempotency.messaging.core;
  *
  * <p>Every supported container treats this as an ordinary, retryable listener failure: Kafka's
  * error handler retries it, RabbitMQ requeues it, and JMS rolls back a transacted session for redelivery.
- * How quickly it comes back is the container's own retry/backoff policy. Configure a backoff on
- * this type that comfortably exceeds {@code idempotency.lock-ttl}, so that a stale lock can expire
- * before the retries run out.
+ * How quickly it comes back, and how many times, is the container's own retry policy. It must outlast
+ * {@code idempotency.lock-ttl}, so that a stale lock can expire before the retries run out.
  */
-public class DeliveryInProgressException extends RuntimeException {
+public class DeliveryInProgressException extends RedeliverLaterException {
 
     public DeliveryInProgressException(String message) {
         super(message);

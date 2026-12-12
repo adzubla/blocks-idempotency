@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Replaces the handler's buffered 2xx when the store could not commit its effect (ADR
+ * Replaces the handler's buffered response when the store could not commit its effect (ADR
  * 0009). {@code DispatcherServlet} is already past its exception handling by then, so
  * this hands the cause to the same {@link HandlerExceptionResolver}s, and the
  * application answers it as if the handler had thrown it. If none does, the response

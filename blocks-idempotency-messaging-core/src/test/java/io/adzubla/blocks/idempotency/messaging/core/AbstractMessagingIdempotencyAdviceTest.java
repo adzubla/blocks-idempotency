@@ -7,6 +7,7 @@ import io.adzubla.blocks.idempotency.config.IdempotencyProperties;
 import io.adzubla.blocks.idempotency.engine.IdempotencyEngineRegistry;
 import io.adzubla.blocks.idempotency.fingerprint.Fingerprint;
 import io.adzubla.blocks.idempotency.metrics.IdempotencyMetrics;
+import io.adzubla.blocks.idempotency.metrics.IdempotencyMetrics.Outcome;
 import io.adzubla.blocks.idempotency.metrics.NoOpIdempotencyMetrics;
 import io.adzubla.blocks.idempotency.model.EffectiveKey;
 import io.adzubla.blocks.idempotency.model.RecordState;
@@ -26,8 +27,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -58,7 +59,7 @@ class AbstractMessagingIdempotencyAdviceTest {
         properties.setDefaultStore(InMemoryIdempotencyStore.QUALIFIER);
         store = new InMemoryIdempotencyStore();
         engineRegistry = new IdempotencyEngineRegistry(Map.of(InMemoryIdempotencyStore.QUALIFIER, store),
-                properties.getPollInterval(), NoOpIdempotencyMetrics.INSTANCE);
+                properties.getDefaultStore(), NoOpIdempotencyMetrics.INSTANCE);
         advice = new TestAdvice(engineRegistry, properties);
         invocations = new AtomicInteger();
     }
@@ -85,14 +86,13 @@ class AbstractMessagingIdempotencyAdviceTest {
         // "response can't be replayed" error.
         IdempotencyMetrics metrics = mock(IdempotencyMetrics.class);
         advice = new TestAdvice(new IdempotencyEngineRegistry(Map.of(InMemoryIdempotencyStore.QUALIFIER, store),
-                properties.getPollInterval(), metrics), properties);
+                properties.getDefaultStore(), metrics), properties);
 
         advice.handle(joinPointFor(delivery("key-skip", "{}"), "onMessage"));
         advice.handle(joinPointFor(delivery("key-skip", "{}"), "onMessage"));
 
-        verify(metrics).recordDuplicateSkipped(DESTINATION, LISTENER_ID);
-        verify(metrics, never()).recordResponseUnavailable(DESTINATION, LISTENER_ID);
-        verify(metrics, never()).recordReplay(DESTINATION, LISTENER_ID);
+        verify(metrics).record(Outcome.DUPLICATE_SKIPPED, DESTINATION, LISTENER_ID);
+        verifyNoMoreInteractions(metrics);
     }
 
     @Test
@@ -200,15 +200,16 @@ class AbstractMessagingIdempotencyAdviceTest {
     }
 
     @Test
-    void storeUnavailableWithFailClosedInvokesTheFailClosedSeamRatherThanTheListener() throws Throwable {
+    void storeUnavailableWithFailClosedIsFailedForRedeliveryWithoutInvokingTheListener() throws Throwable {
         store.setUnavailable(true);
         FakeMessageDelivery delivery = delivery("key-outage-closed", "{}");
 
         assertThatThrownBy(() -> advice.handle(joinPointFor(delivery, "onMessageFailClosed")))
-                .isInstanceOf(IllegalStateException.class);
+                .isInstanceOf(RedeliverLaterException.class)
+                .hasMessageContaining(DESTINATION);
 
         assertThat(invocations.get()).isZero();
-        assertThat(delivery.failClosedCalls).isEqualTo(1);
+        assertThat(delivery.deadLetterCalls).isZero();
     }
 
     private FakeMessageDelivery delivery(String rawKey, String body) {
@@ -256,7 +257,6 @@ class AbstractMessagingIdempotencyAdviceTest {
         private int deadLetterCalls;
         private String lastDeadLetterReason;
         private String lastDeadLetterValue;
-        private int failClosedCalls;
 
         private FakeMessageDelivery(String destination, String listenerId, byte[] body, String rawKey) {
             this.destination = destination;
@@ -291,12 +291,6 @@ class AbstractMessagingIdempotencyAdviceTest {
             lastDeadLetterReason = reason;
             lastDeadLetterValue = value;
             return DEAD_LETTERED;
-        }
-
-        @Override
-        public Object failClosed() {
-            failClosedCalls++;
-            throw new IllegalStateException("fail-closed: store unavailable for " + destination + "/" + listenerId);
         }
     }
 

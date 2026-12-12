@@ -2,8 +2,8 @@ package io.adzubla.blocks.idempotency.engine;
 
 /**
  * Closed vocabulary for the {@code Idempotency-Reject-Reason} header, carried
- * on every non-2xx idempotency response (see ADR 0002 — "with the reason in a
- * header/body", extended to all non-2xx codes). {@link EngineDecision.Reject}
+ * on every rejection (see ADR 0002 — "with the reason in a
+ * header/body", extended to every rejection). {@link EngineDecision.Reject}
  * carries one of the first three, retryable ({@code 409 + Retry-After}).
  * {@link #RESPONSE_UNAVAILABLE} is the reason the caller reports for {@link
  * EngineDecision.Unavailable}, terminal ({@code 409} without {@code
@@ -34,7 +34,7 @@ public enum RejectReason {
     /** The request body exceeds {@code idempotency.max-request-body-size}, so it isn't buffered for fingerprinting. */
     REQUEST_TOO_LARGE("request_too_large");
 
-    /** The header this enum's {@link #wireValue()} is written to on every non-2xx idempotency response. */
+    /** The header this enum's {@link #wireValue()} is written to on every rejection. */
     public static final String HEADER_NAME = "Idempotency-Reject-Reason";
 
     private final String wireValue;

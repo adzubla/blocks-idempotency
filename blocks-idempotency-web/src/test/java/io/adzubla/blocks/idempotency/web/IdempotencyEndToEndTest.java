@@ -285,7 +285,7 @@ class IdempotencyEndToEndTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isConflict())
-                .andExpect(header().exists("Retry-After"))
+                .andExpect(header().string("Retry-After", "1"))
                 .andExpect(header().string("Idempotency-Reject-Reason", "in_progress"));
 
         assertThat(handlerInvocations.get()).isZero();

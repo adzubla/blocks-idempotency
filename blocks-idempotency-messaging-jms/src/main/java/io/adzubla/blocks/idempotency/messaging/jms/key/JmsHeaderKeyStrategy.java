@@ -14,12 +14,13 @@ import java.util.Optional;
  * header strategies).
  *
  * <p>JMS property names must obey the message-selector identifier syntax (JMS
- * spec §3.5.1) - Java-identifier-like, no hyphens - so an application using
- * this strategy sets {@code header} on {@code @Idempotent} to a JMS-valid
- * property name (e.g. {@code IdempotencyKey}) rather than the hyphenated HTTP
- * {@code X-Idempotency-Key} default.
+ * spec §3.5.1) - Java-identifier-like, no hyphens - so the default is {@link
+ * #DEFAULT_PROPERTY} rather than HTTP's {@code Idempotency-Key}.
  */
 public final class JmsHeaderKeyStrategy {
+
+    /** The property a bare {@code @Idempotent} reads: JMS property names can't contain hyphens. */
+    public static final String DEFAULT_PROPERTY = "IdempotencyKey";
 
     private JmsHeaderKeyStrategy() {
     }

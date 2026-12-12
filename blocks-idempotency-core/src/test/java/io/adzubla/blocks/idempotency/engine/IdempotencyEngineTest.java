@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 class IdempotencyEngineTest {
 
     private final InMemoryIdempotencyStore store = new InMemoryIdempotencyStore();
-    private final IdempotencyEngine engine = new IdempotencyEngine(store, Duration.ofMillis(100), NoOpIdempotencyMetrics.INSTANCE);
+    private final IdempotencyEngine engine = new IdempotencyEngine(store, NoOpIdempotencyMetrics.INSTANCE);
     private final Duration lockTtl = Duration.ofSeconds(30);
     private final Duration responseTtl = Duration.ofHours(24);
     private final Duration waitTimeout = Duration.ofSeconds(5);
@@ -62,7 +62,6 @@ class IdempotencyEngineTest {
         assertThat(decision).isInstanceOf(EngineDecision.Reject.class);
         EngineDecision.Reject reject = (EngineDecision.Reject) decision;
         assertThat(reject.reason()).isEqualTo(RejectReason.IN_PROGRESS);
-        assertThat(reject.retryAfter()).isEqualTo(lockTtl);
     }
 
     @Test
@@ -193,7 +192,7 @@ class IdempotencyEngineTest {
     void completedKeyStillReplaysJustBeforeTheTtlExpires() {
         MutableClock clock = new MutableClock(Instant.parse("2024-01-01T00:00:00Z"), ZoneOffset.UTC);
         InMemoryIdempotencyStore clockedStore = new InMemoryIdempotencyStore(clock);
-        IdempotencyEngine clockedEngine = new IdempotencyEngine(clockedStore, Duration.ofMillis(100), NoOpIdempotencyMetrics.INSTANCE);
+        IdempotencyEngine clockedEngine = new IdempotencyEngine(clockedStore, NoOpIdempotencyMetrics.INSTANCE);
         EffectiveKey key = new EffectiveKey("/orders", "POST", "", "key-17");
         String fenceToken = proceedToken(clockedEngine.before(key, "fp", lockTtl, openPosture, rejectMode, waitTimeout));
         CachedResponse response = new CachedResponse(201, Map.of(), "{\"id\":1}".getBytes());
@@ -209,7 +208,7 @@ class IdempotencyEngineTest {
     void completedKeyReExecutesAsABrandNewKeyOnceTheTtlExpires() {
         MutableClock clock = new MutableClock(Instant.parse("2024-01-01T00:00:00Z"), ZoneOffset.UTC);
         InMemoryIdempotencyStore clockedStore = new InMemoryIdempotencyStore(clock);
-        IdempotencyEngine clockedEngine = new IdempotencyEngine(clockedStore, Duration.ofMillis(100), NoOpIdempotencyMetrics.INSTANCE);
+        IdempotencyEngine clockedEngine = new IdempotencyEngine(clockedStore, NoOpIdempotencyMetrics.INSTANCE);
         EffectiveKey key = new EffectiveKey("/orders", "POST", "", "key-18");
         String fenceToken = proceedToken(clockedEngine.before(key, "fp", lockTtl, openPosture, rejectMode, waitTimeout));
         CachedResponse response = new CachedResponse(201, Map.of(), "{\"id\":1}".getBytes());
@@ -225,7 +224,7 @@ class IdempotencyEngineTest {
     void expiredKeyProceedsFreshEvenWithADifferentFingerprintNoCollision() {
         MutableClock clock = new MutableClock(Instant.parse("2024-01-01T00:00:00Z"), ZoneOffset.UTC);
         InMemoryIdempotencyStore clockedStore = new InMemoryIdempotencyStore(clock);
-        IdempotencyEngine clockedEngine = new IdempotencyEngine(clockedStore, Duration.ofMillis(100), NoOpIdempotencyMetrics.INSTANCE);
+        IdempotencyEngine clockedEngine = new IdempotencyEngine(clockedStore, NoOpIdempotencyMetrics.INSTANCE);
         EffectiveKey key = new EffectiveKey("/orders", "POST", "", "key-19");
         String fenceToken = proceedToken(clockedEngine.before(key, "fp-original", lockTtl, openPosture, rejectMode, waitTimeout));
         CachedResponse response = new CachedResponse(201, Map.of(), "{\"id\":1}".getBytes());
@@ -243,7 +242,7 @@ class IdempotencyEngineTest {
     void inProgressKeyPastItsLockTtlAlsoBehavesAsABrandNewKey() {
         MutableClock clock = new MutableClock(Instant.parse("2024-01-01T00:00:00Z"), ZoneOffset.UTC);
         InMemoryIdempotencyStore clockedStore = new InMemoryIdempotencyStore(clock);
-        IdempotencyEngine clockedEngine = new IdempotencyEngine(clockedStore, Duration.ofMillis(100), NoOpIdempotencyMetrics.INSTANCE);
+        IdempotencyEngine clockedEngine = new IdempotencyEngine(clockedStore, NoOpIdempotencyMetrics.INSTANCE);
         EffectiveKey key = new EffectiveKey("/orders", "POST", "", "key-20");
         clockedEngine.before(key, "fp", lockTtl, openPosture, rejectMode, waitTimeout);
 
@@ -262,7 +261,7 @@ class IdempotencyEngineTest {
 
     @Test
     void waitReplaysOncePrimaryCompletes() {
-        IdempotencyEngine waitEngine = new IdempotencyEngine(store, Duration.ofMillis(15), NoOpIdempotencyMetrics.INSTANCE);
+        IdempotencyEngine waitEngine = new IdempotencyEngine(store, NoOpIdempotencyMetrics.INSTANCE);
         EffectiveKey key = new EffectiveKey("/orders", "POST", "", "key-23");
         String fenceToken = proceedToken(engine.before(key, "fp", lockTtl, openPosture, rejectMode, waitTimeout));
         CachedResponse response = new CachedResponse(201, Map.of(), "{\"id\":1}".getBytes());
@@ -280,7 +279,7 @@ class IdempotencyEngineTest {
 
     @Test
     void waitReturnsRejectWithReleasedReasonWhenTheKeyDisappears() {
-        IdempotencyEngine waitEngine = new IdempotencyEngine(store, Duration.ofMillis(15), NoOpIdempotencyMetrics.INSTANCE);
+        IdempotencyEngine waitEngine = new IdempotencyEngine(store, NoOpIdempotencyMetrics.INSTANCE);
         EffectiveKey key = new EffectiveKey("/orders", "POST", "", "key-24");
         String fenceToken = proceedToken(engine.before(key, "fp", lockTtl, openPosture, rejectMode, waitTimeout));
 
@@ -297,7 +296,7 @@ class IdempotencyEngineTest {
 
     @Test
     void waitReturnsRejectWithTimeoutReasonAndIsBoundedByWaitTimeout() {
-        IdempotencyEngine waitEngine = new IdempotencyEngine(store, Duration.ofMillis(15), NoOpIdempotencyMetrics.INSTANCE);
+        IdempotencyEngine waitEngine = new IdempotencyEngine(store, NoOpIdempotencyMetrics.INSTANCE);
         EffectiveKey key = new EffectiveKey("/orders", "POST", "", "key-25");
         engine.before(key, "fp", lockTtl, openPosture, rejectMode, waitTimeout);
         Duration shortWaitTimeout = Duration.ofMillis(80);
@@ -316,7 +315,7 @@ class IdempotencyEngineTest {
 
     @Test
     void waitAppliesTheStoreFailurePostureIfTheStoreGoesDownMidPoll() {
-        IdempotencyEngine waitEngine = new IdempotencyEngine(store, Duration.ofMillis(15), NoOpIdempotencyMetrics.INSTANCE);
+        IdempotencyEngine waitEngine = new IdempotencyEngine(store, NoOpIdempotencyMetrics.INSTANCE);
         EffectiveKey key = new EffectiveKey("/orders", "POST", "", "key-28");
         engine.before(key, "fp", lockTtl, openPosture, rejectMode, waitTimeout);
 
@@ -360,7 +359,7 @@ class IdempotencyEngineTest {
 
     @Test
     void waiterAlsoReportsResponseUnavailableWhenThePrimaryCompletesWithoutABody() {
-        IdempotencyEngine waitEngine = new IdempotencyEngine(store, Duration.ofMillis(15), NoOpIdempotencyMetrics.INSTANCE);
+        IdempotencyEngine waitEngine = new IdempotencyEngine(store, NoOpIdempotencyMetrics.INSTANCE);
         EffectiveKey key = new EffectiveKey("/orders", "POST", "", "key-27");
         String fenceToken = proceedToken(engine.before(key, "fp", lockTtl, openPosture, rejectMode, waitTimeout));
         CachedResponse notReplayable = new CachedResponse(201, Map.of(), null);

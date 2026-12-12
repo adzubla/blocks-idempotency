@@ -20,8 +20,10 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.DefaultTransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -35,6 +37,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -64,6 +67,7 @@ class PostgresTransactionBoundaryEndToEndTest {
 
     @Test
     void aFailedCommitIsReportedAsAnErrorNotAsTheHandlersSuccess() throws Exception {
+        int before = orders();
         MvcResult result = mockMvc.perform(post("/orders-rollback-only").header(Idempotent.IDEMPOTENCY_KEY_HEADER, "commit-fail-1")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"amount\":10}"))
                 .andExpect(status().isInternalServerError())
@@ -71,7 +75,7 @@ class PostgresTransactionBoundaryEndToEndTest {
 
         assertThat(result.getResponse().getContentAsString()).isEmpty();
         assertThat(result.getResponse().getHeader("Location")).isNull();
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM test_orders", Integer.class)).isZero();
+        assertThat(orders()).isEqualTo(before);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM idempotency_record WHERE idempotency_key = 'commit-fail-1'", Integer.class))
                 .isZero();
     }
@@ -91,6 +95,36 @@ class PostgresTransactionBoundaryEndToEndTest {
 
     private ResultActions sendDeferred(String key) throws Exception {
         return mockMvc.perform(post("/orders-deferred").header(Idempotent.IDEMPOTENCY_KEY_HEADER, key)
+                .contentType(MediaType.APPLICATION_JSON).content("{}"));
+    }
+
+    @Test
+    void aRedirectKeepsTheHandlersWritesAndIsReplayed() throws Exception {
+        int before = orders();
+
+        send("/orders-redirect", "redirect-1").andExpect(status().isSeeOther()).andExpect(header().string("Location", "/orders/1"));
+        send("/orders-redirect", "redirect-1").andExpect(status().isSeeOther()).andExpect(header().string("Location", "/orders/1"))
+                .andExpect(header().string("Idempotency-Replayed", "true"));
+
+        assertThat(orders()).isEqualTo(before + 1);
+    }
+
+    @Test
+    void anErrorResponseRollsTheHandlersWritesBackExceptThoseInTheirOwnTransaction() throws Exception {
+        int before = orders();
+
+        send("/orders-declined", "declined-1").andExpect(status().isPaymentRequired());
+
+        assertThat(orders()).isEqualTo(before + 1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM test_orders WHERE amount = 402", Integer.class)).isEqualTo(1);
+    }
+
+    private int orders() {
+        return jdbc.queryForObject("SELECT count(*) FROM test_orders", Integer.class);
+    }
+
+    private ResultActions send(String path, String key) throws Exception {
+        return mockMvc.perform(post(path).header(Idempotent.IDEMPOTENCY_KEY_HEADER, key)
                 .contentType(MediaType.APPLICATION_JSON).content("{}"));
     }
 
@@ -158,6 +192,24 @@ class PostgresTransactionBoundaryEndToEndTest {
         ResponseEntity<Map<String, Object>> createOrderWithADeferredConstraint(@RequestBody Map<String, Object> body) {
             jdbc.update("INSERT INTO test_deferred_orders (reference) VALUES ('A-1')");
             return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("created", true));
+        }
+
+        @Idempotent
+        @PostMapping("/orders-redirect")
+        ResponseEntity<Void> createOrderThenRedirect() {
+            jdbc.update("INSERT INTO test_orders (amount) VALUES (303)");
+            return ResponseEntity.status(HttpStatus.SEE_OTHER).header("Location", "/orders/1").build();
+        }
+
+        @Idempotent
+        @PostMapping("/orders-declined")
+        ResponseEntity<Void> declinedOrder() {
+            jdbc.update("INSERT INTO test_orders (amount) VALUES (10)");
+            // What @Transactional(propagation = REQUIRES_NEW) on an audit method does.
+            TransactionTemplate ownTransaction = new TransactionTemplate(transactionManager,
+                    new DefaultTransactionDefinition(TransactionDefinition.PROPAGATION_REQUIRES_NEW));
+            ownTransaction.executeWithoutResult(status -> jdbc.update("INSERT INTO test_orders (amount) VALUES (402)"));
+            return ResponseEntity.status(HttpStatus.PAYMENT_REQUIRED).build();
         }
 
         @Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER)

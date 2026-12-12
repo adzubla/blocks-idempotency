@@ -3,6 +3,7 @@ package io.adzubla.blocks.idempotency.engine;
 import io.adzubla.blocks.idempotency.annotation.Idempotent.OnStoreFailure;
 import io.adzubla.blocks.idempotency.annotation.Idempotent.WhenInProgress;
 import io.adzubla.blocks.idempotency.metrics.IdempotencyMetrics;
+import io.adzubla.blocks.idempotency.metrics.IdempotencyMetrics.Outcome;
 import io.adzubla.blocks.idempotency.metrics.NoOpIdempotencyMetrics;
 import io.adzubla.blocks.idempotency.model.CachedResponse;
 import io.adzubla.blocks.idempotency.model.EffectiveKey;
@@ -18,7 +19,7 @@ import java.util.Optional;
 
 /**
  * Orchestrates the idempotency flow over an {@link IdempotencyStore}:
- * reserve, branch on key lifecycle, execute or replay, complete on 2xx.
+ * reserve, branch on key lifecycle, execute or replay, complete on success.
  * Framework-free; depends only on the store and model abstractions.
  *
  * <p>Branches handled: fresh reservation, completed replay, fingerprint
@@ -33,17 +34,14 @@ public class IdempotencyEngine {
     private static final Logger log = LoggerFactory.getLogger(IdempotencyEngine.class);
 
     private final IdempotencyStore store;
-    private final Duration pollInterval;
     private final IdempotencyMetrics metrics;
 
     /**
-     * @param store        the store holding reservations and cached responses
-     * @param pollInterval base delay between WAIT-mode polls; each adds a small random jitter (ADR 0002)
-     * @param metrics      receives one outcome per decision made by {@link #before}
+     * @param store   the store holding reservations and cached responses
+     * @param metrics receives one outcome per decision made by {@link #before}
      */
-    public IdempotencyEngine(IdempotencyStore store, Duration pollInterval, IdempotencyMetrics metrics) {
+    public IdempotencyEngine(IdempotencyStore store, IdempotencyMetrics metrics) {
         this.store = store;
-        this.pollInterval = pollInterval;
         this.metrics = metrics;
     }
 
@@ -97,10 +95,10 @@ public class IdempotencyEngine {
 
         // IN_PROGRESS with the same fingerprint: a concurrent duplicate.
         if (whenInProgress == WhenInProgress.WAIT) {
-            return waitForCompletion(key, metricRoute, lockTtl, waitTimeout, onStoreFailure);
+            return waitForCompletion(key, metricRoute, waitTimeout, onStoreFailure);
         }
         // Default whenInProgress=REJECT - immediate 409, no thread held.
-        return reject(key, metricRoute, RejectReason.IN_PROGRESS, lockTtl);
+        return reject(key, metricRoute, RejectReason.IN_PROGRESS);
     }
 
     /**
@@ -108,17 +106,17 @@ public class IdempotencyEngine {
      * translates its outcome. Thread-holding by design (ADR 0002) - the
      * waiter never executes the effect itself (no self-promotion).
      */
-    private EngineDecision waitForCompletion(EffectiveKey key, String metricRoute, Duration lockTtl, Duration waitTimeout, OnStoreFailure onStoreFailure) {
+    private EngineDecision waitForCompletion(EffectiveKey key, String metricRoute, Duration waitTimeout, OnStoreFailure onStoreFailure) {
         Optional<IdempotencyRecord> result;
         try {
-            result = store.await(key, waitTimeout, pollInterval);
+            result = store.await(key, waitTimeout);
         } catch (StoreUnavailableException e) {
             return applyStoreFailurePosture(key, metricRoute, onStoreFailure, e);
         }
         if (result.isEmpty()) {
             // The primary failed (error releases the key) or its lock
             // expired (crash) - either way, the key is gone.
-            return reject(key, metricRoute, RejectReason.RELEASED, lockTtl);
+            return reject(key, metricRoute, RejectReason.RELEASED);
         }
         IdempotencyRecord record = result.get();
         if (record.isCompleted()) {
@@ -129,7 +127,7 @@ public class IdempotencyEngine {
         if (Thread.currentThread().isInterrupted()) {
             log.debug("WAIT interrupted before the key resolved: {} {} key={}", key.route(), key.handler(), key.value());
         }
-        return reject(key, metricRoute, RejectReason.TIMEOUT, lockTtl);
+        return reject(key, metricRoute, RejectReason.TIMEOUT);
     }
 
     /**
@@ -146,39 +144,39 @@ public class IdempotencyEngine {
     private EngineDecision decisionForCompleted(EffectiveKey key, String metricRoute, CachedResponse response) {
         if (response != null && response.hasBody()) {
             log.debug("Replaying cached response for idempotency key: {} {} key={}", key.route(), key.handler(), key.value());
-            metrics.recordReplay(metricRoute, key.handler());
+            metrics.record(Outcome.REPLAY, metricRoute, key.handler());
             return new EngineDecision.Replay(response);
         }
         if (response != null && response.isEmpty()) {
             log.debug("Duplicate of an already-processed key, skipping: {} {} key={}", key.route(), key.handler(), key.value());
-            metrics.recordDuplicateSkipped(metricRoute, key.handler());
+            metrics.record(Outcome.DUPLICATE_SKIPPED, metricRoute, key.handler());
             return new EngineDecision.AlreadyProcessed();
         }
         log.debug("Idempotency response unavailable (not replayable): {} {} key={}", key.route(), key.handler(), key.value());
-        metrics.recordResponseUnavailable(metricRoute, key.handler());
+        metrics.record(Outcome.RESPONSE_UNAVAILABLE, metricRoute, key.handler());
         return new EngineDecision.Unavailable();
     }
 
     private EngineDecision collision(EffectiveKey key, String metricRoute) {
         log.debug("Idempotency collision (fingerprint mismatch): {} {} key={}", key.route(), key.handler(), key.value());
-        metrics.recordCollision(metricRoute, key.handler());
+        metrics.record(Outcome.COLLISION, metricRoute, key.handler());
         return new EngineDecision.Collision();
     }
 
-    private EngineDecision reject(EffectiveKey key, String metricRoute, RejectReason reason, Duration retryAfter) {
+    private EngineDecision reject(EffectiveKey key, String metricRoute, RejectReason reason) {
         log.debug("Rejecting concurrent duplicate: {} {} key={} reason={}", key.route(), key.handler(), key.value(), reason.wireValue());
-        metrics.recordConcurrency(metricRoute, key.handler());
-        return new EngineDecision.Reject(reason, retryAfter);
+        metrics.record(Outcome.CONCURRENCY, metricRoute, key.handler());
+        return new EngineDecision.Reject(reason);
     }
 
     private EngineDecision applyStoreFailurePosture(EffectiveKey key, String metricRoute, OnStoreFailure onStoreFailure, StoreUnavailableException cause) {
         if (onStoreFailure == OnStoreFailure.CLOSED) {
             log.warn("Idempotency store unavailable for {} {} - failing closed (503)", key.route(), key.handler(), cause);
-            metrics.recordFailClosed(metricRoute, key.handler());
+            metrics.record(Outcome.FAIL_CLOSED, metricRoute, key.handler());
             return new EngineDecision.FailClosed();
         }
         log.warn("Idempotency store unavailable for {} {} - failing open (unprotected)", key.route(), key.handler(), cause);
-        metrics.recordFailOpen(metricRoute, key.handler());
+        metrics.record(Outcome.FAIL_OPEN, metricRoute, key.handler());
         return new EngineDecision.ProceedUnprotected();
     }
 
@@ -209,7 +207,7 @@ public class IdempotencyEngine {
     }
 
     /**
-     * Releases the reservation (non-2xx or thrown exception), so a genuine retry
+     * Releases the reservation (error response or thrown exception), so a genuine retry
      * re-executes. A {@link StoreUnavailableException} is swallowed: the reservation
      * then simply expires after its lock TTL.
      *

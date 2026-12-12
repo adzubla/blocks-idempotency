@@ -21,31 +21,19 @@ public final class PolicyResolver {
     }
 
     public static IdempotencyPolicy resolve(Idempotent annotation, IdempotencyProperties properties) {
-        String store = annotation.store().isEmpty() ? properties.getDefaultStore() : annotation.store();
         Duration ttl = annotation.ttl().isEmpty()
                 ? properties.getDefaultTtl()
                 : DurationStyle.detectAndParse(annotation.ttl());
         OnStoreFailure onStoreFailure = annotation.onStoreFailure() == OnStoreFailure.DEFAULT
-                ? requireResolved(properties.getDefaultOnStoreFailure(), OnStoreFailure.DEFAULT, "idempotency.default-on-store-failure")
+                ? properties.getDefaultOnStoreFailure()
                 : annotation.onStoreFailure();
-        WhenInProgress whenInProgress = annotation.whenInProgress() == WhenInProgress.DEFAULT
-                ? requireResolved(properties.getDefaultWhenInProgress(), WhenInProgress.DEFAULT, "idempotency.default-when-in-progress")
-                : annotation.whenInProgress();
+        WhenInProgress whenInProgress = resolveWhenInProgress(annotation, properties);
 
-        return new IdempotencyPolicy(store, ttl, onStoreFailure, whenInProgress, annotation.keyRequired());
+        return new IdempotencyPolicy(ttl, onStoreFailure, whenInProgress, annotation.keyRequired());
     }
 
-    /**
-     * Guards {@link IdempotencyPolicy}'s "never a sentinel" contract: a global
-     * default is meant to be a concrete choice, not itself {@code DEFAULT} - a
-     * misconfiguration (e.g. YAML relaxed-binding happily accepts {@code
-     * DEFAULT} as an enum value) would otherwise leak the sentinel straight
-     * into the resolved policy.
-     */
-    private static <T> T requireResolved(T globalDefault, T sentinel, String property) {
-        if (globalDefault == sentinel) {
-            throw new IllegalStateException(property + " must not be DEFAULT");
-        }
-        return globalDefault;
+    /** The one attribute startup validation needs resolved too: messaging listeners reject {@code WAIT}. */
+    public static WhenInProgress resolveWhenInProgress(Idempotent annotation, IdempotencyProperties properties) {
+        return annotation.whenInProgress() == WhenInProgress.DEFAULT ? properties.getDefaultWhenInProgress() : annotation.whenInProgress();
     }
 }

@@ -104,6 +104,17 @@ class RedisIdempotencyEndToEndTest {
     }
 
     @Test
+    void aRedirectIsReplayedWithItsLocation() throws Exception {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mockMvc.perform(post("/orders-redirect").header(Idempotent.IDEMPOTENCY_KEY_HEADER, "redirect-1"))
+                    .andExpect(status().isSeeOther())
+                    .andExpect(header().string("Location", "/orders/1"));
+        }
+
+        assertThat(handlerInvocations.get()).isEqualTo(1);
+    }
+
+    @Test
     void sameKeyWithADifferentBodyIsRejectedWith422() throws Exception {
         mockMvc.perform(post("/orders")
                         .header(Idempotent.IDEMPOTENCY_KEY_HEADER, "key-3")
@@ -150,6 +161,12 @@ class RedisIdempotencyEndToEndTest {
         ResponseEntity<Map<String, Object>> createOrder(@RequestBody Map<String, Object> body) {
             int orderId = handlerInvocations.incrementAndGet();
             return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("orderId", orderId));
+        }
+
+        @Idempotent
+        @PostMapping("/orders-redirect")
+        ResponseEntity<Void> createOrderThenRedirect() {
+            return ResponseEntity.status(HttpStatus.SEE_OTHER).header("Location", "/orders/" + handlerInvocations.incrementAndGet()).build();
         }
     }
 }

@@ -110,3 +110,7 @@ same load-bearing-ordering technique the store modules already use via
 
 **Update (2026-12-12, issue 071):** `EffectiveKeyFactory` only forwarded to the
 `EffectiveKey` constructor and is gone; each adapter's own factory calls the constructor.
+
+**Update (2026-12-12, issue 078):** an application declares only `blocks-idempotency-web`
+(and a store module). `core` comes with them as a compile dependency, and
+`blocks-idempotency-bom` manages the versions.

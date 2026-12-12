@@ -31,7 +31,7 @@ of re-executing the effect.
 
 The developer chooses, per endpoint:
 - **How the key is resolved** — **header strategy** (client-supplied, e.g.
-  `X-Idempotency-Key`) or **body-field strategy** (a JSONPath into the request
+  `Idempotency-Key`) or **body-field strategy** (a JSONPath into the request
   body, e.g. `$.order.id`).
 - **Which `IdempotencyStore` backs it** — `redis` (best-effort, fast) or
   `postgres` (exactly-once when the effect writes to that same database).
@@ -50,7 +50,7 @@ both stores.
    `@Idempotent` annotation, so that I add duplicate protection without writing
    plumbing.
 2. As a developer, I want to choose the **header strategy** so that a client that
-   reuses one `X-Idempotency-Key` across retries and double-clicks is protected.
+   reuses one `Idempotency-Key` across retries and double-clicks is protected.
 3. As a developer, I want to choose the **body-field strategy** with a JSONPath
    (e.g. `$.order.id`) so that clients I don't control are deduplicated by business
    identity even when they send no coordinated key.
@@ -82,7 +82,7 @@ both stores.
 13. As an API client, I want a **terminal 409 `response_unavailable`** (no
     `Retry-After`) when the effect completed but its response can't be replayed, so
     that I understand the operation happened even though I can't fetch its body.
-14. As a developer, I want only **2xx** responses cached and any error to **release
+14. As a developer, I want only **successful** (2xx or 3xx) responses cached and any error to **release
     the key**, so that a transient 500 doesn't freeze into a permanent failure for
     every retry.
 15. As a developer, I want an **expired key to behave as a new key**, so that after
@@ -168,7 +168,7 @@ both stores.
 - **`IdempotencyEngine`** — orchestrates the flow over an `IdempotencyStore` and
   resolved policy: resolve effective key → compute fingerprint → reserve →
   branch on key lifecycle (in-progress / completed / collision) → execute or replay
-  → complete on 2xx / release on error → apply store-failure posture. Encodes the
+  → complete on 2xx or 3xx / release on error → apply store-failure posture. Encodes the
   `CONTEXT.md` decisions and the ADR 0002 status taxonomy. Framework-free; depends
   only on abstractions of request/response, store, and policy.
 - **`KeyResolutionStrategy`** — `resolve(request) → raw key`. `HeaderKeyStrategy`
@@ -193,14 +193,14 @@ buffered body reads and response capture; a `HandlerInterceptor` reads the
 `@Idempotent` on the resolved handler and drives the `IdempotencyEngine`. The
 engine holds the logic; the adapter holds framework coupling.
 
-**Annotation contract (`@Idempotent`).** Exactly one of `header` / `fieldPath`
-(validated at startup). Inheritable attributes with sentinels: `store` (qualifier,
-`""` inherits), `ttl` (Duration string, `""` inherits, placeholder-capable),
+**Annotation contract (`@Idempotent`).** At most one of `header` / `fieldPath`
+(validated at startup); neither means the `Idempotency-Key` header. Inheritable attributes with sentinels: `store` (qualifier,
+`""` inherits, or the only store registered), `ttl` (Duration string, `""` inherits, placeholder-capable),
 `onStoreFailure` (`OPEN | CLOSED | DEFAULT`), `whenInProgress`
 (`REJECT | WAIT | DEFAULT`). Non-inheritable: `keyRequired` (boolean, default
 `true`). Idiomatic with `@Transactional`/`@Cacheable`/`@Autowired`.
 
-**Status taxonomy (ADR 0002), uniform across stores.** `2xx` result/replay;
+**Status taxonomy (ADR 0002), uniform across stores.** `2xx`/`3xx` result/replay;
 `409 + Retry-After` for retryable (reject / wait-timeout / key gone); `409` without
 `Retry-After` (`response_unavailable`) for completed-but-not-replayable (terminal);
 `422` fingerprint collision (terminal); `400` missing required key; `503`
@@ -243,8 +243,8 @@ ON CONFLICT (http_method, path, principal, idempotency_key) DO NOTHING;
 inheritable defaults (`default-store`, `default-ttl`, `default-on-store-failure`,
 `default-when-in-progress`), concurrency internals (`lock-ttl`, `wait-timeout`),
 key policy (`key.max-length`; charset is fixed, not configurable), scope
-(`scope.principal-enabled`, plus a `PrincipalClaimResolver` bean), replay (`replay.header-name`,
-`replay.header-denylist` with `Set-Cookie` always forced), `response.max-body-size`,
+(`scope.principal-enabled`, plus a `PrincipalClaimResolver` bean), replay
+(`replay.header-denylist` with `Set-Cookie` always forced), `response.max-body-size`,
 `metrics.enabled`, and per-store namespaces (`store.redis.*`, `store.postgres.*`).
 There is no `key-required` global default by design.
 

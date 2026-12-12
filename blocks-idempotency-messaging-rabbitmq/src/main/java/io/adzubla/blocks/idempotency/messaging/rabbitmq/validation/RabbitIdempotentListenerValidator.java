@@ -1,18 +1,18 @@
 package io.adzubla.blocks.idempotency.messaging.rabbitmq.validation;
 
+import io.adzubla.blocks.idempotency.annotation.Idempotent;
 import io.adzubla.blocks.idempotency.config.IdempotencyProperties;
 import io.adzubla.blocks.idempotency.messaging.core.validation.AbstractMessagingListenerValidator;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 
 import java.lang.reflect.Method;
 
 /**
  * RabbitMQ-specific specialization of {@link AbstractMessagingListenerValidator}
  * (the counterpart of the Kafka and JMS validators): the shared {@code
- * header}/{@code fieldPath}/{@code ttl}/{@code store}/WAIT checks and the
- * bean-scanning mechanism live in the base; this class supplies only the
+ * header}/{@code fieldPath}/{@code ttl}/{@code store}/WAIT checks
+ * live in the base; this class supplies only the
  * RabbitMQ-specific seams - the {@code @RabbitListener} marker, the {@link
  * Message} parameter requirement (the advice resolves the key and fingerprint
  * from it, so a POJO/{@code @Payload}-only listener would otherwise fail only
@@ -23,8 +23,8 @@ import java.lang.reflect.Method;
  */
 public class RabbitIdempotentListenerValidator extends AbstractMessagingListenerValidator {
 
-    public RabbitIdempotentListenerValidator(ConfigurableListableBeanFactory beanFactory, IdempotencyProperties properties) {
-        super(beanFactory, properties);
+    public RabbitIdempotentListenerValidator(IdempotencyProperties properties) {
+        super(properties);
     }
 
     @Override
@@ -33,7 +33,7 @@ public class RabbitIdempotentListenerValidator extends AbstractMessagingListener
     }
 
     @Override
-    protected void validateSignature(Method method) {
+    protected void validateListener(Method method, Idempotent annotation) {
         for (Class<?> parameterType : method.getParameterTypes()) {
             if (Message.class.isAssignableFrom(parameterType)) {
                 return;

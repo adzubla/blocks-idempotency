@@ -24,7 +24,6 @@ class PolicyResolverTest {
 
         IdempotencyPolicy policy = PolicyResolver.resolve(annotationOf("allSentinels"), properties);
 
-        assertThat(policy.store()).isEqualTo("postgres");
         assertThat(policy.ttl()).isEqualTo(Duration.ofHours(2));
         assertThat(policy.onStoreFailure()).isEqualTo(OnStoreFailure.CLOSED);
         assertThat(policy.whenInProgress()).isEqualTo(WhenInProgress.WAIT);
@@ -41,7 +40,6 @@ class PolicyResolverTest {
 
         IdempotencyPolicy policy = PolicyResolver.resolve(annotationOf("allExplicit"), properties);
 
-        assertThat(policy.store()).isEqualTo("postgres");
         assertThat(policy.ttl()).isEqualTo(Duration.ofHours(1));
         assertThat(policy.onStoreFailure()).isEqualTo(OnStoreFailure.CLOSED);
         assertThat(policy.whenInProgress()).isEqualTo(WhenInProgress.WAIT);
@@ -98,7 +96,6 @@ class PolicyResolverTest {
         IdempotencyPolicy policy = PolicyResolver.resolve(annotationOf("onlyTtlExplicit"), properties);
 
         assertThat(policy.ttl()).isEqualTo(Duration.ofHours(3));
-        assertThat(policy.store()).isEqualTo("postgres");
         assertThat(policy.onStoreFailure()).isEqualTo(OnStoreFailure.CLOSED);
         assertThat(policy.whenInProgress()).isEqualTo(WhenInProgress.WAIT);
     }
@@ -111,29 +108,18 @@ class PolicyResolverTest {
 
         IdempotencyPolicy policy = PolicyResolver.resolve(annotationOf("storeAndWhenInProgressExplicit"), properties);
 
-        assertThat(policy.store()).isEqualTo("postgres");
         assertThat(policy.whenInProgress()).isEqualTo(WhenInProgress.WAIT);
         assertThat(policy.ttl()).isEqualTo(Duration.ofHours(5));
         assertThat(policy.onStoreFailure()).isEqualTo(OnStoreFailure.OPEN);
     }
 
     @Test
-    void aMisconfiguredGlobalOnStoreFailureDefaultIsRejected() {
+    void theGlobalDefaultsCannotBeTheInheritSentinel() {
         IdempotencyProperties properties = new IdempotencyProperties();
-        properties.setDefaultOnStoreFailure(OnStoreFailure.DEFAULT);
 
-        assertThatThrownBy(() -> PolicyResolver.resolve(annotationOf("allSentinels"), properties))
-                .isInstanceOf(IllegalStateException.class)
+        assertThatThrownBy(() -> properties.setDefaultOnStoreFailure(OnStoreFailure.DEFAULT))
                 .hasMessageContaining("idempotency.default-on-store-failure");
-    }
-
-    @Test
-    void aMisconfiguredGlobalWhenInProgressDefaultIsRejected() {
-        IdempotencyProperties properties = new IdempotencyProperties();
-        properties.setDefaultWhenInProgress(WhenInProgress.DEFAULT);
-
-        assertThatThrownBy(() -> PolicyResolver.resolve(annotationOf("allSentinels"), properties))
-                .isInstanceOf(IllegalStateException.class)
+        assertThatThrownBy(() -> properties.setDefaultWhenInProgress(WhenInProgress.DEFAULT))
                 .hasMessageContaining("idempotency.default-when-in-progress");
     }
 

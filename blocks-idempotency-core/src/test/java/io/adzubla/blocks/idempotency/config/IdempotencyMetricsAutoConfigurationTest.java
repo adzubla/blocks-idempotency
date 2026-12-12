@@ -117,31 +117,7 @@ class IdempotencyMetricsAutoConfigurationTest {
     /** A distinct implementation - neither {@link MicrometerIdempotencyMetrics} nor {@link NoOpIdempotencyMetrics} - to prove identity, not just fallback behavior. */
     static class CustomIdempotencyMetrics implements IdempotencyMetrics {
         @Override
-        public void recordReplay(String route, String handler) {
-        }
-
-        @Override
-        public void recordCollision(String route, String handler) {
-        }
-
-        @Override
-        public void recordConcurrency(String route, String handler) {
-        }
-
-        @Override
-        public void recordFailOpen(String route, String handler) {
-        }
-
-        @Override
-        public void recordFailClosed(String route, String handler) {
-        }
-
-        @Override
-        public void recordResponseUnavailable(String route, String handler) {
-        }
-
-        @Override
-        public void recordDuplicateSkipped(String route, String handler) {
+        public void record(Outcome outcome, String route, String handler) {
         }
     }
 }

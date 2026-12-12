@@ -3,7 +3,6 @@ package io.adzubla.blocks.idempotency.engine;
 import io.adzubla.blocks.idempotency.model.CachedResponse;
 import io.adzubla.blocks.idempotency.model.EffectiveKey;
 
-import java.time.Duration;
 
 /**
  * Outcome of {@link IdempotencyEngine#before}. Proceed to execute the handler,
@@ -75,9 +74,9 @@ public sealed interface EngineDecision {
      * A concurrent duplicate found the key still in-progress (same
      * fingerprint): immediately under {@code whenInProgress=REJECT}, or after
      * waiting under {@code whenInProgress=WAIT} and the key went away or
-     * {@code wait-timeout} elapsed. The caller should reject with 409 +
-     * {@code Retry-After: retryAfter}, without executing or replaying.
+     * {@code wait-timeout} elapsed. The caller should reject with a retryable
+     * 409, without executing or replaying.
      */
-    record Reject(RejectReason reason, Duration retryAfter) implements EngineDecision {
+    record Reject(RejectReason reason) implements EngineDecision {
     }
 }

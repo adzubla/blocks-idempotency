@@ -38,6 +38,13 @@
             <scope>test</scope>
         </dependency>
 
+        <!-- Test: Spring Boot's own container factory, which picks up the error handler this module registers -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-kafka</artifactId>
+            <scope>test</scope>
+        </dependency>
+
         <!-- Test: embedded Kafka broker for the end-to-end listener test -->
         <dependency>
             <groupId>org.springframework.kafka</groupId>

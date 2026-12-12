@@ -75,6 +75,18 @@ class PostgresIdempotencyCleanupJobTest {
     }
 
     @Test
+    void keepsDeletingUntilABatchComesBackShort() {
+        job.destroy();
+        job = new PostgresIdempotencyCleanupJob(jdbc, Duration.ofMinutes(30), 2);
+        for (int i = 1; i <= 5; i++) {
+            insertRecord("expired-" + i, "-1 hour");
+        }
+
+        assertThat(job.deleteExpiredRecords()).isEqualTo(5);
+        assertThat(remainingKeys()).isEmpty();
+    }
+
+    @Test
     void isANoOpWhenNothingHasExpired() {
         insertRecord("live-1", "+1 hour");
 

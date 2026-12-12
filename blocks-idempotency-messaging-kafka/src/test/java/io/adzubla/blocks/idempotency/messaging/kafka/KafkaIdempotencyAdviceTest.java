@@ -7,6 +7,7 @@ import io.adzubla.blocks.idempotency.engine.IdempotencyEngineRegistry;
 import io.adzubla.blocks.idempotency.fingerprint.Fingerprint;
 import io.adzubla.blocks.idempotency.messaging.core.DeliveryInProgressException;
 import io.adzubla.blocks.idempotency.messaging.core.MessagingEffectiveKeyFactory;
+import io.adzubla.blocks.idempotency.messaging.core.RedeliverLaterException;
 import io.adzubla.blocks.idempotency.messaging.core.UnsupportedMessagePayloadException;
 import io.adzubla.blocks.idempotency.metrics.NoOpIdempotencyMetrics;
 import io.adzubla.blocks.idempotency.model.EffectiveKey;
@@ -65,7 +66,7 @@ class KafkaIdempotencyAdviceTest {
         properties.setDefaultStore(InMemoryIdempotencyStore.QUALIFIER);
         store = new InMemoryIdempotencyStore();
         IdempotencyEngineRegistry engineRegistry = new IdempotencyEngineRegistry(
-                Map.of(InMemoryIdempotencyStore.QUALIFIER, store), properties.getPollInterval(), NoOpIdempotencyMetrics.INSTANCE);
+                Map.of(InMemoryIdempotencyStore.QUALIFIER, store), properties.getDefaultStore(), NoOpIdempotencyMetrics.INSTANCE);
         deadLetterTemplate = mock(KafkaTemplate.class);
         when(deadLetterTemplate.send(any(ProducerRecord.class))).thenReturn(CompletableFuture.completedFuture(null));
         KafkaDeadLetterPublisher deadLetterPublisher = new KafkaDeadLetterPublisher(deadLetterTemplate, ".DLT");
@@ -206,7 +207,7 @@ class KafkaIdempotencyAdviceTest {
         store.setUnavailable(true);
 
         assertThatThrownBy(() -> advice.aroundIdempotentListener(joinPointFor("key-outage-closed", "{}", FailClosedListener.class)))
-                .isInstanceOf(IllegalStateException.class);
+                .isInstanceOf(RedeliverLaterException.class);
 
         assertThat(invocations.get()).isZero();
     }

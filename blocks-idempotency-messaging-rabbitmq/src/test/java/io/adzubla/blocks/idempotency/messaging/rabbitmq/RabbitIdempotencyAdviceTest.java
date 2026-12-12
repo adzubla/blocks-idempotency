@@ -7,6 +7,7 @@ import io.adzubla.blocks.idempotency.engine.IdempotencyEngineRegistry;
 import io.adzubla.blocks.idempotency.fingerprint.Fingerprint;
 import io.adzubla.blocks.idempotency.messaging.core.DeliveryInProgressException;
 import io.adzubla.blocks.idempotency.messaging.core.MessagingEffectiveKeyFactory;
+import io.adzubla.blocks.idempotency.messaging.core.RedeliverLaterException;
 import io.adzubla.blocks.idempotency.metrics.NoOpIdempotencyMetrics;
 import io.adzubla.blocks.idempotency.model.EffectiveKey;
 import io.adzubla.blocks.idempotency.model.RecordState;
@@ -54,7 +55,7 @@ class RabbitIdempotencyAdviceTest {
         properties.setDefaultStore(InMemoryIdempotencyStore.QUALIFIER);
         store = new InMemoryIdempotencyStore();
         IdempotencyEngineRegistry engineRegistry = new IdempotencyEngineRegistry(
-                Map.of(InMemoryIdempotencyStore.QUALIFIER, store), properties.getPollInterval(), NoOpIdempotencyMetrics.INSTANCE);
+                Map.of(InMemoryIdempotencyStore.QUALIFIER, store), properties.getDefaultStore(), NoOpIdempotencyMetrics.INSTANCE);
         advice = new RabbitIdempotencyAdvice(engineRegistry, properties);
         invocations = new AtomicInteger();
     }
@@ -170,7 +171,7 @@ class RabbitIdempotencyAdviceTest {
         assertThatThrownBy(
                 () -> advice.aroundIdempotentListener(joinPointFor("key-outage-closed", "{}", FailClosedListener.class)))
                 // Not AmqpRejectAndDontRequeueException: a queue without a dead-letter exchange would drop the message.
-                .isInstanceOf(IllegalStateException.class);
+                .isInstanceOf(RedeliverLaterException.class);
 
         assertThat(invocations.get()).isZero();
     }

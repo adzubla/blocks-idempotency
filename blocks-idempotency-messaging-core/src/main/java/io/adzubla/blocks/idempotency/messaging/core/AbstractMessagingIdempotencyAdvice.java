@@ -14,6 +14,7 @@ import io.adzubla.blocks.idempotency.model.CachedResponse;
 import io.adzubla.blocks.idempotency.model.EffectiveKey;
 import io.adzubla.blocks.idempotency.policy.IdempotencyPolicy;
 import io.adzubla.blocks.idempotency.policy.PolicyResolver;
+import io.adzubla.blocks.idempotency.startup.IdempotentAnnotationChecks;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.reflect.MethodSignature;
 import org.slf4j.Logger;
@@ -35,13 +36,12 @@ import java.util.Optional;
  * fingerprinting, the reserve/complete/release flow, and the decision table -
  * is identical across brokers and lives here, so the brokers cannot drift apart.
  *
- * <p>The two terminal actions whose <em>mechanism</em> genuinely differs
- * between brokers - dead-lettering a poison message and rejecting a
- * fail-closed delivery for broker redelivery - are delegated to {@link
- * MessageDelivery#deadLetter} / {@link MessageDelivery#failClosed}. A duplicate
- * whose key is still in progress is not acked and not dead-lettered: it fails
- * with {@link DeliveryInProgressException} so the broker redelivers it once the
- * key resolves (ADR 0005, amended). {@code
+ * <p>The one action whose <em>mechanism</em> genuinely differs between brokers,
+ * dead-lettering a poison message, is delegated to {@link
+ * MessageDelivery#deadLetter}. A delivery that can't be processed yet - the store is
+ * down and the posture is {@code CLOSED}, or its key is still in progress - is neither
+ * acked nor dead-lettered: it fails with a {@link RedeliverLaterException} so the
+ * broker redelivers it (ADR 0005, amended). {@code
  * whenInProgress=WAIT} is disabled for v1 (ADR 0005, enforced at startup by
  * {@code AbstractMessagingListenerValidator}), so {@link RejectReason#RELEASED}/
  * {@link RejectReason#TIMEOUT} (WAIT-only outcomes) aren't expected to reach
@@ -86,9 +86,9 @@ public abstract class AbstractMessagingIdempotencyAdvice {
         IdempotencyPolicy policy = PolicyResolver.resolve(annotation, properties);
         Body body = Body.of(delivery.body());
 
-        Optional<String> rawKey = annotation.header().isEmpty()
-                ? BodyFieldKeyStrategy.resolve(body, annotation.fieldPath())
-                : delivery.resolveHeaderKey(annotation.header());
+        Optional<String> rawKey = annotation.fieldPath().isEmpty()
+                ? delivery.resolveHeaderKey(IdempotentAnnotationChecks.header(annotation, delivery.defaultHeader()))
+                : BodyFieldKeyStrategy.resolve(body, annotation.fieldPath());
         if (rawKey.isEmpty()) {
             if (policy.keyRequired()) {
                 return delivery.deadLetter("key missing but required", "n/a");
@@ -103,7 +103,7 @@ public abstract class AbstractMessagingIdempotencyAdvice {
         EffectiveKey key = MessagingEffectiveKeyFactory.create(delivery.destination(), delivery.listenerId(), rawKey.get());
         String fingerprint = Fingerprint.sha256(key.route(), key.handler(), body);
 
-        IdempotencyEngine engine = engineRegistry.engine(policy.store());
+        IdempotencyEngine engine = engineRegistry.engine(annotation.store());
         EngineDecision decision = engine.before(key, fingerprint, properties.getLockTtl(), policy.onStoreFailure(),
                 policy.whenInProgress(), properties.getWaitTimeout());
 
@@ -139,7 +139,9 @@ public abstract class AbstractMessagingIdempotencyAdvice {
                     + " listener=" + key.handler() + " - delivery not acked, awaiting broker redelivery");
         }
         if (decision instanceof EngineDecision.FailClosed) {
-            return delivery.failClosed();
+            // Transient trouble, not a poison message: hand it back to the broker. The engine has logged the outage.
+            throw new RedeliverLaterException("Idempotency store unavailable (onStoreFailure=CLOSED) for destination=" + key.route()
+                    + " listener=" + key.handler() + " - listener not invoked, delivery not acked, awaiting broker redelivery");
         }
         throw new IllegalStateException("Idempotency decision " + decision + " is not yet handled for destination="
                 + delivery.destination() + " listener=" + delivery.listenerId());

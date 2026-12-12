@@ -32,10 +32,10 @@ module no longer depends on Flyway outside its tests.
 
 - No version or location collisions, and the application owns when and how the
   schema changes.
-- The application must remember to create the table. Without it the first
-  idempotent request on the Postgres store fails with `relation
-  "idempotency_record" does not exist`; the README troubleshooting table covers
-  it. A startup check that fails fast with a clear message is a possible follow-up.
+- The application must remember to create the table. Without it startup fails,
+  naming the script to copy (`PostgresSchemaCheck`, issue 074; until 2026-12-12 the
+  first idempotent request failed instead). The check only looks for the table, not
+  its columns, and an unreachable database is logged rather than fatal.
 - A library upgrade that changes the schema must be announced, and the
   application adds it as a new migration of its own.
 - A test (`PostgresSchemaScriptShippingTest`) keeps the script off

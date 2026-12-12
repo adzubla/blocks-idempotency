@@ -51,13 +51,18 @@ class IdempotencyStoreDefaultAwaitTest {
     void awaitReturnsPromptlyForAnAlreadyCompletedKeyInsteadOfSleepingAPollInterval() {
         EffectiveKey key = new EffectiveKey("/orders", "POST", "", "key-1");
 
-        long start = System.nanoTime();
-        Optional<IdempotencyRecord> result =
-                ALREADY_COMPLETED.await(key, Duration.ofSeconds(10), Duration.ofSeconds(2));
-        long elapsedMillis = (System.nanoTime() - start) / 1_000_000;
+        Optional<IdempotencyRecord> result;
+        long fastestNanos = Long.MAX_VALUE;
+        // The fastest of a few runs: one slow run on a busy machine proves nothing.
+        int run = 0;
+        do {
+            long start = System.nanoTime();
+            result = ALREADY_COMPLETED.await(key, Duration.ofSeconds(10));
+            fastestNanos = Math.min(fastestNanos, System.nanoTime() - start);
+        } while (++run < 5);
 
         assertThat(result).get().extracting(IdempotencyRecord::isCompleted).isEqualTo(true);
-        assertThat(elapsedMillis).isLessThan(500); // not the 2s poll interval
+        assertThat(Duration.ofNanos(fastestNanos)).isLessThan(Duration.ofMillis(PollJitter.POLL_INTERVAL_MILLIS));
     }
 
     @Test
@@ -69,7 +74,7 @@ class IdempotencyStoreDefaultAwaitTest {
         Thread.currentThread().interrupt();
         try {
             long start = System.nanoTime();
-            Optional<IdempotencyRecord> result = store.await(key, Duration.ofSeconds(30), Duration.ofSeconds(5));
+            Optional<IdempotencyRecord> result = store.await(key, Duration.ofSeconds(30));
             long elapsedMillis = (System.nanoTime() - start) / 1_000_000;
 
             assertThat(result).get().extracting(IdempotencyRecord::state).isEqualTo(RecordState.IN_PROGRESS);

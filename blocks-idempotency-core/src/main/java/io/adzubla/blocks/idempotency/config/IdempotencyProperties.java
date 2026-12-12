@@ -15,7 +15,7 @@ import java.time.Duration;
 @ConfigurationProperties(prefix = "idempotency")
 public class IdempotencyProperties {
 
-    /** Default store qualifier when the annotation leaves {@code store=""}. No default - must be set explicitly. */
+    /** Default store qualifier when the annotation leaves {@code store=""}. Only needed when there are several stores. */
     private String defaultStore = "";
 
     /** Default response TTL when the annotation leaves {@code ttl=""}. */
@@ -35,14 +35,6 @@ public class IdempotencyProperties {
 
     /** How long a WAIT waiter blocks before giving up. */
     private Duration waitTimeout = Duration.ofSeconds(5);
-
-    /**
-     * Base delay between WAIT-mode polls, for stores without a native
-     * blocking wait (ADR 0002: "~100ms"). Ignored by a store (e.g. Postgres)
-     * that overrides {@link io.adzubla.blocks.idempotency.store.IdempotencyStore#await}
-     * with its own mechanism.
-     */
-    private Duration pollInterval = Duration.ofMillis(100);
 
     private final Key key = new Key();
     private final Scope scope = new Scope();
@@ -76,12 +68,9 @@ public class IdempotencyProperties {
     }
 
     public static class Replay {
-        private String headerName = "Idempotency-Replayed";
         /** Volatile headers not reproduced on replay. {@code Set-Cookie} is always blocked regardless. */
         private String[] headerDenylist = {"Date", "Set-Cookie", "traceparent", "tracestate", "X-Trace-Id"};
 
-        public String getHeaderName() { return headerName; }
-        public void setHeaderName(String headerName) { this.headerName = headerName; }
         public String[] getHeaderDenylist() { return headerDenylist; }
         public void setHeaderDenylist(String[] headerDenylist) { this.headerDenylist = headerDenylist; }
     }
@@ -99,15 +88,25 @@ public class IdempotencyProperties {
     public Duration getDefaultTtl() { return defaultTtl; }
     public void setDefaultTtl(Duration defaultTtl) { this.defaultTtl = defaultTtl; }
     public OnStoreFailure getDefaultOnStoreFailure() { return defaultOnStoreFailure; }
-    public void setDefaultOnStoreFailure(OnStoreFailure defaultOnStoreFailure) { this.defaultOnStoreFailure = defaultOnStoreFailure; }
+    /** @throws IllegalArgumentException for {@code DEFAULT}, which fails startup: there is nothing to inherit from */
+    public void setDefaultOnStoreFailure(OnStoreFailure defaultOnStoreFailure) {
+        if (defaultOnStoreFailure == OnStoreFailure.DEFAULT) {
+            throw new IllegalArgumentException("idempotency.default-on-store-failure must not be DEFAULT");
+        }
+        this.defaultOnStoreFailure = defaultOnStoreFailure;
+    }
     public WhenInProgress getDefaultWhenInProgress() { return defaultWhenInProgress; }
-    public void setDefaultWhenInProgress(WhenInProgress defaultWhenInProgress) { this.defaultWhenInProgress = defaultWhenInProgress; }
+    /** @throws IllegalArgumentException for {@code DEFAULT}, which fails startup: there is nothing to inherit from */
+    public void setDefaultWhenInProgress(WhenInProgress defaultWhenInProgress) {
+        if (defaultWhenInProgress == WhenInProgress.DEFAULT) {
+            throw new IllegalArgumentException("idempotency.default-when-in-progress must not be DEFAULT");
+        }
+        this.defaultWhenInProgress = defaultWhenInProgress;
+    }
     public Duration getLockTtl() { return lockTtl; }
     public void setLockTtl(Duration lockTtl) { this.lockTtl = lockTtl; }
     public Duration getWaitTimeout() { return waitTimeout; }
     public void setWaitTimeout(Duration waitTimeout) { this.waitTimeout = waitTimeout; }
-    public Duration getPollInterval() { return pollInterval; }
-    public void setPollInterval(Duration pollInterval) { this.pollInterval = pollInterval; }
     public DataSize getMaxBodySize() { return maxBodySize; }
     public void setMaxBodySize(DataSize maxBodySize) { this.maxBodySize = maxBodySize; }
     public DataSize getMaxRequestBodySize() { return maxRequestBodySize; }

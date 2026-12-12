@@ -48,42 +48,16 @@ class JmsIdempotentListenerValidatorTest {
     }
 
     @Test
-    void whenInProgressGlobalDefaultLeftAsTheSentinelFailsStartup() {
-        runner.withPropertyValues("idempotency.default-when-in-progress=DEFAULT")
-                .withUserConfiguration(DefaultWhenInProgressListener.class)
-                .run(context -> {
-                    assertThat(context).hasFailed();
-                    assertThat(context.getStartupFailure()).hasMessageContaining("default-when-in-progress").hasMessageContaining("DEFAULT");
-                });
-    }
-
-    @Test
-    void noStoreConfiguredFailsStartup() {
-        new ApplicationContextRunner()
-                .withUserConfiguration(AutoConfig.class, ValidListener.class)
-                .withBean("in-memory", IdempotencyStore.class, InMemoryIdempotencyStore::new)
-                .run(context -> {
-                    assertThat(context).hasFailed();
-                    assertThat(context.getStartupFailure())
-                            .hasMessageContaining("no store configured")
-                            .hasMessageContaining("idempotency.default-store");
-                });
-    }
-
-    @Test
     void bothHeaderAndFieldPathSetFailsStartup() {
         runner.withUserConfiguration(BothHeaderAndFieldPathListener.class).run(context -> {
             assertThat(context).hasFailed();
-            assertThat(context.getStartupFailure()).hasMessageContaining("exactly one").hasMessageContaining("both");
+            assertThat(context.getStartupFailure()).hasMessageContaining("not both");
         });
     }
 
     @Test
-    void neitherHeaderNorFieldPathSetFailsStartup() {
-        runner.withUserConfiguration(NeitherHeaderNorFieldPathListener.class).run(context -> {
-            assertThat(context).hasFailed();
-            assertThat(context.getStartupFailure()).hasMessageContaining("exactly one").hasMessageContaining("neither");
-        });
+    void neitherHeaderNorFieldPathSetUsesTheDefaultHeader() {
+        runner.withUserConfiguration(NeitherHeaderNorFieldPathListener.class).run(context -> assertThat(context).hasNotFailed());
     }
 
     @Test
@@ -115,6 +89,16 @@ class JmsIdempotentListenerValidatorTest {
     }
 
     @Test
+    void aHeaderThatIsNotAValidPropertyNameFailsStartup() {
+        runner.withUserConfiguration(HyphenatedHeaderListener.class).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure())
+                    .hasMessageContaining("'Idempotency-Key' is not a valid JMS property name")
+                    .hasMessageContaining("IdempotencyKey");
+        });
+    }
+
+    @Test
     void validConfigurationStartsNormally() {
         runner.withUserConfiguration(ValidListener.class).run(context -> assertThat(context).hasNotFailed());
     }
@@ -133,7 +117,7 @@ class JmsIdempotentListenerValidatorTest {
 
     @Component
     static class ExplicitWaitListener {
-        @Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER, whenInProgress = WhenInProgress.WAIT)
+        @Idempotent(header = "IdempotencyKey", whenInProgress = WhenInProgress.WAIT)
         @JmsListener(id = "explicit-wait", destination = "orders")
         void onMessage(Message message) {
         }
@@ -141,7 +125,7 @@ class JmsIdempotentListenerValidatorTest {
 
     @Component
     static class DefaultWhenInProgressListener {
-        @Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER)
+        @Idempotent(header = "IdempotencyKey")
         @JmsListener(id = "default-when-in-progress", destination = "orders")
         void onMessage(Message message) {
         }
@@ -149,7 +133,7 @@ class JmsIdempotentListenerValidatorTest {
 
     @Component
     static class ExplicitRejectListener {
-        @Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER, whenInProgress = WhenInProgress.REJECT)
+        @Idempotent(header = "IdempotencyKey", whenInProgress = WhenInProgress.REJECT)
         @JmsListener(id = "explicit-reject", destination = "orders")
         void onMessage(Message message) {
         }
@@ -157,7 +141,7 @@ class JmsIdempotentListenerValidatorTest {
 
     @Component
     static class BothHeaderAndFieldPathListener {
-        @Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER, fieldPath = "$.id")
+        @Idempotent(header = "IdempotencyKey", fieldPath = "$.id")
         @JmsListener(id = "both", destination = "orders")
         void onMessage(Message message) {
         }
@@ -173,7 +157,7 @@ class JmsIdempotentListenerValidatorTest {
 
     @Component
     static class InvalidTtlListener {
-        @Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER, ttl = "not-a-duration")
+        @Idempotent(header = "IdempotencyKey", ttl = "not-a-duration")
         @JmsListener(id = "bad-ttl", destination = "orders")
         void onMessage(Message message) {
         }
@@ -181,7 +165,7 @@ class JmsIdempotentListenerValidatorTest {
 
     @Component
     static class UnknownStoreListener {
-        @Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER, store = "postgres")
+        @Idempotent(header = "IdempotencyKey", store = "postgres")
         @JmsListener(id = "bad-store", destination = "orders")
         void onMessage(Message message) {
         }
@@ -189,15 +173,23 @@ class JmsIdempotentListenerValidatorTest {
 
     @Component
     static class PojoOnlyListener {
-        @Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER)
+        @Idempotent(header = "IdempotencyKey")
         @JmsListener(id = "pojo-only", destination = "orders")
         void onMessage(String payload) {
         }
     }
 
     @Component
-    static class ValidListener {
+    static class HyphenatedHeaderListener {
         @Idempotent(header = Idempotent.IDEMPOTENCY_KEY_HEADER)
+        @JmsListener(id = "hyphenated", destination = "orders")
+        void onMessage(Message message) {
+        }
+    }
+
+    @Component
+    static class ValidListener {
+        @Idempotent(header = "IdempotencyKey")
         @JmsListener(id = "valid", destination = "orders")
         void onMessage(Message message) {
         }

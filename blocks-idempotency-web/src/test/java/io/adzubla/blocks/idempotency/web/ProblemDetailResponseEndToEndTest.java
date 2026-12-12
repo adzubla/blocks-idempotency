@@ -113,7 +113,7 @@ class ProblemDetailResponseEndToEndTest {
 
         send("in-progress-1", body)
                 .andExpect(status().isConflict())
-                .andExpect(header().exists("Retry-After"))
+                .andExpect(header().string("Retry-After", "1"))
                 .andExpect(header().string("Idempotency-Reject-Reason", "in_progress"))
                 .andExpect(jsonPath("$.code").value("IDEMPOTENCY_IN_PROGRESS"))
                 .andExpect(jsonPath("$.type").value("urn:problem-type:idempotency-in-progress"));

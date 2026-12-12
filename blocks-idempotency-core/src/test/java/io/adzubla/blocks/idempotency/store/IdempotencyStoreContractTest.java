@@ -46,7 +46,6 @@ public abstract class IdempotencyStoreContractTest {
     private static final Duration AWAIT_RESERVE_TTL = STABLE_TTL;
     private static final Duration AWAIT_WAIT_TIMEOUT = Duration.ofSeconds(10);
     private static final Duration AWAIT_TIMEOUT_BUDGET = Duration.ofMillis(150);
-    private static final Duration AWAIT_POLL_INTERVAL = Duration.ofMillis(20);
     private static final Duration PRIMARY_ACTION_DELAY = Duration.ofMillis(200);
     private static final long AWAIT_JOIN_TIMEOUT_MILLIS = 15_000;
 
@@ -226,7 +225,7 @@ public abstract class IdempotencyStoreContractTest {
         CachedResponse response = new CachedResponse(201, Map.of(), "{\"id\":1}".getBytes());
 
         AtomicReference<Optional<IdempotencyRecord>> awaitResult = new AtomicReference<>();
-        Thread waiter = new Thread(() -> awaitResult.set(store.await(key, AWAIT_WAIT_TIMEOUT, AWAIT_POLL_INTERVAL)));
+        Thread waiter = new Thread(() -> awaitResult.set(store.await(key, AWAIT_WAIT_TIMEOUT)));
         waiter.start();
 
         Thread.sleep(PRIMARY_ACTION_DELAY.toMillis());
@@ -245,7 +244,7 @@ public abstract class IdempotencyStoreContractTest {
         String fenceToken = store.reserve(key, "fp", AWAIT_RESERVE_TTL).fenceToken().orElseThrow();
 
         AtomicReference<Optional<IdempotencyRecord>> awaitResult = new AtomicReference<>();
-        Thread waiter = new Thread(() -> awaitResult.set(store.await(key, AWAIT_WAIT_TIMEOUT, AWAIT_POLL_INTERVAL)));
+        Thread waiter = new Thread(() -> awaitResult.set(store.await(key, AWAIT_WAIT_TIMEOUT)));
         waiter.start();
 
         Thread.sleep(PRIMARY_ACTION_DELAY.toMillis());
@@ -262,7 +261,7 @@ public abstract class IdempotencyStoreContractTest {
         store.reserve(key, "fp", AWAIT_RESERVE_TTL);
 
         AtomicReference<Optional<IdempotencyRecord>> awaitResult = new AtomicReference<>();
-        Thread waiter = new Thread(() -> awaitResult.set(store.await(key, AWAIT_TIMEOUT_BUDGET, AWAIT_POLL_INTERVAL)));
+        Thread waiter = new Thread(() -> awaitResult.set(store.await(key, AWAIT_TIMEOUT_BUDGET)));
         waiter.start();
         waiter.join(AWAIT_JOIN_TIMEOUT_MILLIS);
 

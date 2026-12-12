@@ -50,21 +50,6 @@ class KafkaIdempotentListenerValidatorTest {
     }
 
     @Test
-    void whenInProgressGlobalDefaultLeftAsTheSentinelFailsStartup() {
-        // idempotency.default-when-in-progress=DEFAULT is a misconfiguration YAML
-        // relaxed-binding happily accepts as an enum value - it must be caught here,
-        // at startup, the same "never a sentinel" contract PolicyResolver.requireResolved
-        // enforces for the runtime path, rather than resolving silently through to a
-        // real delivery.
-        runner.withPropertyValues("idempotency.default-when-in-progress=DEFAULT")
-                .withUserConfiguration(DefaultWhenInProgressListener.class)
-                .run(context -> {
-                    assertThat(context).hasFailed();
-                    assertThat(context.getStartupFailure()).hasMessageContaining("default-when-in-progress").hasMessageContaining("DEFAULT");
-                });
-    }
-
-    @Test
     void idempotentOnAKafkaHandlerFailsStartup() {
         runner.withUserConfiguration(ClassLevelListener.class).run(context -> {
             assertThat(context).hasFailed();
@@ -82,32 +67,16 @@ class KafkaIdempotentListenerValidatorTest {
     }
 
     @Test
-    void noStoreConfiguredFailsStartup() {
-        new ApplicationContextRunner()
-                .withUserConfiguration(AutoConfig.class, ValidListener.class)
-                .withBean("in-memory", IdempotencyStore.class, InMemoryIdempotencyStore::new)
-                .run(context -> {
-                    assertThat(context).hasFailed();
-                    assertThat(context.getStartupFailure())
-                            .hasMessageContaining("no store configured")
-                            .hasMessageContaining("idempotency.default-store");
-                });
-    }
-
-    @Test
     void bothHeaderAndFieldPathSetFailsStartup() {
         runner.withUserConfiguration(BothHeaderAndFieldPathListener.class).run(context -> {
             assertThat(context).hasFailed();
-            assertThat(context.getStartupFailure()).hasMessageContaining("exactly one").hasMessageContaining("both");
+            assertThat(context.getStartupFailure()).hasMessageContaining("not both");
         });
     }
 
     @Test
-    void neitherHeaderNorFieldPathSetFailsStartup() {
-        runner.withUserConfiguration(NeitherHeaderNorFieldPathListener.class).run(context -> {
-            assertThat(context).hasFailed();
-            assertThat(context.getStartupFailure()).hasMessageContaining("exactly one").hasMessageContaining("neither");
-        });
+    void neitherHeaderNorFieldPathSetUsesTheDefaultHeader() {
+        runner.withUserConfiguration(NeitherHeaderNorFieldPathListener.class).run(context -> assertThat(context).hasNotFailed());
     }
 
     @Test

@@ -2,8 +2,8 @@ package io.adzubla.blocks.idempotency.engine;
 
 import io.adzubla.blocks.idempotency.metrics.IdempotencyMetrics;
 import io.adzubla.blocks.idempotency.store.IdempotencyStore;
+import io.adzubla.blocks.idempotency.store.IdempotencyStoreQualifiers;
 
-import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -19,30 +19,35 @@ import java.util.Map;
  */
 public class IdempotencyEngineRegistry {
 
+    private final Map<String, IdempotencyStore> storesByQualifier;
     private final Map<String, IdempotencyEngine> enginesByQualifier;
+    private final String defaultStore;
 
     /**
      * Builds one engine per store.
      *
      * @param storesByQualifier every store bean, keyed by its qualifier
-     * @param pollInterval      base delay between WAIT-mode polls
+     * @param defaultStore      {@code idempotency.default-store}, empty if unset
      * @param metrics           shared by every engine
      */
-    public IdempotencyEngineRegistry(Map<String, IdempotencyStore> storesByQualifier, Duration pollInterval,
+    public IdempotencyEngineRegistry(Map<String, IdempotencyStore> storesByQualifier, String defaultStore,
             IdempotencyMetrics metrics) {
         Map<String, IdempotencyEngine> engines = new LinkedHashMap<>();
-        storesByQualifier.forEach((qualifier, store) -> engines.put(qualifier, new IdempotencyEngine(store, pollInterval, metrics)));
+        storesByQualifier.forEach((qualifier, store) -> engines.put(qualifier, new IdempotencyEngine(store, metrics)));
         this.enginesByQualifier = Map.copyOf(engines);
+        this.storesByQualifier = new LinkedHashMap<>(storesByQualifier);
+        this.defaultStore = defaultStore;
     }
 
     /**
-     * Returns the engine for a store qualifier.
+     * Returns the engine an {@code @Idempotent} method uses.
      *
-     * @param storeQualifier the qualifier an endpoint resolved to
+     * @param annotationStore the annotation's {@code store}, empty to use the default or only store
      * @return the engine backed by that store
      * @throws IllegalStateException if no store has that qualifier
      */
-    public IdempotencyEngine engine(String storeQualifier) {
+    public IdempotencyEngine engine(String annotationStore) {
+        String storeQualifier = IdempotencyStoreQualifiers.resolve(annotationStore, defaultStore, storesByQualifier);
         IdempotencyEngine engine = enginesByQualifier.get(storeQualifier);
         if (engine == null) {
             throw new IllegalStateException("No IdempotencyStore bean found for store qualifier '" + storeQualifier

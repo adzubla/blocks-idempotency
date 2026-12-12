@@ -65,7 +65,7 @@ public interface IdempotencyStore {
     void complete(EffectiveKey key, String fenceToken, CachedResponse response, Duration responseTtl);
 
     /**
-     * Release the reservation (e.g. after a non-2xx), so a genuine retry can proceed.
+     * Release the reservation (e.g. after an error response), so a genuine retry can proceed.
      * A no-op if {@code fenceToken} no longer matches the current reservation - see
      * {@link ReservationResult}.
      *
@@ -81,15 +81,14 @@ public interface IdempotencyStore {
      * record if {@code waitTimeout} elapses first - the caller tells "timed
      * out" from "released" apart by whether the {@link Optional} is present.
      *
-     * <p>The default polls via {@link #find} at {@code pollInterval} (plus a
+     * <p>The default polls via {@link #find} about every 100ms (plus a
      * small random jitter) - the core model from ADR 0002 - checking once
      * before the first sleep, so an already-terminal key returns immediately.
      * A thread interrupt ends the default's wait early, like an elapsed {@code
      * waitTimeout}: the last record observed is returned (still in progress),
      * and the thread's interrupt status is left set for the caller. Stores
      * with a native blocking primitive (Postgres's row lock) may override
-     * with their own mechanism instead, ignoring {@code
-     * pollInterval}; that wait is a blocking JDBC call
+     * with their own mechanism instead; that wait is a blocking JDBC call
      * bounded by the remaining {@code waitTimeout}, which an interrupt does
      * not cut short.
      *
@@ -102,10 +101,9 @@ public interface IdempotencyStore {
      *
      * @param key         the effective key to wait on
      * @param waitTimeout longest to wait for a terminal state
-     * @param pollInterval base delay between polls (ignored by stores that block natively)
      * @return the completed record, the still-in-progress record on timeout, or empty if released or expired
      */
-    default Optional<IdempotencyRecord> await(EffectiveKey key, Duration waitTimeout, Duration pollInterval) {
+    default Optional<IdempotencyRecord> await(EffectiveKey key, Duration waitTimeout) {
         long deadline = System.nanoTime() + waitTimeout.toNanos();
         Optional<IdempotencyRecord> current = find(key);
         while (current.isPresent() && !current.get().isCompleted()) {
@@ -113,7 +111,7 @@ public interface IdempotencyStore {
             if (remainingNanos <= 0) {
                 break;
             }
-            if (!PollJitter.sleep(pollInterval, Duration.ofNanos(remainingNanos))) {
+            if (!PollJitter.sleep(Duration.ofNanos(remainingNanos))) {
                 // Interrupted: stop waiting without touching the store again
                 // (a client may refuse I/O on an interrupted thread).
                 break;

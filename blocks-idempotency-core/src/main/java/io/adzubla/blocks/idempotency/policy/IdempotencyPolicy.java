@@ -9,10 +9,10 @@ import java.time.Duration;
 /**
  * The effective per-request policy resolved by {@link PolicyResolver}: every
  * inheritable {@link Idempotent} attribute already settled to either its
- * explicit value or the global default - never a sentinel.
+ * explicit value or the global default - never a sentinel. The store isn't part of it: {@link
+ * io.adzubla.blocks.idempotency.store.IdempotencyStoreQualifiers#resolve} settles that one.
  */
 public record IdempotencyPolicy(
-        String store,
         Duration ttl,
         OnStoreFailure onStoreFailure,
         WhenInProgress whenInProgress,

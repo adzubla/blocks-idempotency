@@ -16,6 +16,7 @@ import io.adzubla.blocks.idempotency.policy.IdempotencyPolicy;
 import io.adzubla.blocks.idempotency.policy.PolicyResolver;
 import io.adzubla.blocks.idempotency.response.ResponseCapture;
 import io.adzubla.blocks.idempotency.response.ResponseReplayer;
+import io.adzubla.blocks.idempotency.startup.IdempotentAnnotationChecks;
 import io.adzubla.blocks.idempotency.store.EffectRolledBackException;
 import io.adzubla.blocks.idempotency.web.key.HeaderKeyStrategy;
 import io.adzubla.blocks.idempotency.web.key.HttpEffectiveKeyFactory;
@@ -25,7 +26,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.http.HttpStatusCode;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 import org.springframework.web.servlet.HandlerInterceptor;
@@ -50,7 +50,7 @@ import java.util.TreeMap;
  * {@link IdempotencyEngine}: replays a completed record in {@link #preHandle},
  * or lets the handler execute and, in {@link #afterCompletion} (fired
  * regardless of whether the handler threw), either completes the record with
- * its 2xx response or releases the reservation on a non-2xx/exception. For a
+ * its response or releases the reservation on a 4xx/5xx/exception. For a
  * handler that completes asynchronously ({@code CompletableFuture}, {@code
  * DeferredResult}, {@code Callable}), {@code afterCompletion} fires after the
  * async dispatch that writes the result, possibly on a different thread than
@@ -58,13 +58,10 @@ import java.util.TreeMap;
  * {@code postgres}, whose reservation is a thread-bound transaction (startup
  * validation rejects that combination).
  *
- * <p>Key resolution: header or body-field key strategy (whichever
- * annotation attribute is non-empty - exactly one is guaranteed by startup
- * validation). {@link PolicyResolver} settles {@code store}/{@code
- * ttl}/{@code onStoreFailure}/{@code whenInProgress}/{@code keyRequired} per
- * request; {@code store} routes to the matching engine via {@link
- * IdempotencyEngineRegistry}, and every other attribute is consumed by
- * behavior. The lock TTL, wait timeout, and max body size have no
+ * <p>Key resolution: the body field if {@code fieldPath} is set, otherwise the
+ * header. {@link PolicyResolver} settles {@code ttl}/{@code onStoreFailure}/{@code
+ * whenInProgress}/{@code keyRequired} per request, and {@link
+ * IdempotencyEngineRegistry} picks the engine for {@code store}. The lock TTL, wait timeout, and max body size have no
  * per-endpoint override, so they're read directly off the global properties.
  *
  * <p>Every rejecting outcome is thrown as an {@link IdempotencyException}
@@ -114,13 +111,14 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
 
         IdempotencyPolicy policy = PolicyResolver.resolve(annotation, properties);
 
-        // Exactly one of header()/fieldPath() is set - validated at startup. A header
+        // header() and fieldPath() are never both set - validated at startup. A header
         // key is resolved (and below, validated) before the body is touched, so a request that's
         // rejected or passed through for its key alone never has its body buffered.
-        Body body = annotation.header().isEmpty() ? Body.of(requestBody(request)) : null;
-        Optional<String> rawKey = annotation.header().isEmpty()
-                ? BodyFieldKeyStrategy.resolve(body, annotation.fieldPath())
-                : HeaderKeyStrategy.resolve(request, annotation.header());
+        boolean headerKey = annotation.fieldPath().isEmpty();
+        Body body = headerKey ? null : Body.of(requestBody(request));
+        Optional<String> rawKey = headerKey
+                ? HeaderKeyStrategy.resolve(request, IdempotentAnnotationChecks.header(annotation, Idempotent.IDEMPOTENCY_KEY_HEADER))
+                : BodyFieldKeyStrategy.resolve(body, annotation.fieldPath());
         if (rawKey.isEmpty()) {
             if (policy.keyRequired()) {
                 log.debug("Idempotency key missing but required: {} {}", request.getMethod(), request.getRequestURI());
@@ -146,20 +144,19 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
         String fingerprintTarget = key.route() + canonicalQuery(request);
         String fingerprint = Fingerprint.sha256(fingerprintTarget, key.handler(), body);
 
-        IdempotencyEngine engine = engineRegistry.engine(policy.store());
+        IdempotencyEngine engine = engineRegistry.engine(annotation.store());
         EngineDecision decision = engine.before(key, routePattern(request), fingerprint, properties.getLockTtl(), policy.onStoreFailure(),
                 policy.whenInProgress(), properties.getWaitTimeout());
 
         if (decision instanceof EngineDecision.Replay replay) {
-            ResponseReplayer.replay(response, replay.response(), properties.getReplay().getHeaderName(),
-                    properties.getReplay().getHeaderDenylist());
+            ResponseReplayer.replay(response, replay.response(), properties.getReplay().getHeaderDenylist());
             return false;
         }
         if (decision instanceof EngineDecision.Collision) {
             throw new IdempotencyCollisionException();
         }
         if (decision instanceof EngineDecision.Reject reject) {
-            throw new IdempotencyConflictException(reject.reason(), reject.retryAfter());
+            throw new IdempotencyConflictException(reject.reason());
         }
         // Terminal: the effect ran but its response isn't replayable - no Retry-After, retrying can't help.
         if (decision instanceof EngineDecision.Unavailable) {
@@ -204,10 +201,10 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
 
         String fenceToken = (String) request.getAttribute(ATTR_FENCE_TOKEN);
         IdempotencyEngine engine = (IdempotencyEngine) request.getAttribute(ATTR_ENGINE);
-        if (ex != null || !HttpStatusCode.valueOf(response.getStatus()).is2xxSuccessful()) {
-            // Only 2xx is cached; a non-2xx or a thrown exception releases the
-            // reservation so a genuine retry re-executes rather than replaying
-            // a stale error.
+        if (ex != null || response.getStatus() >= HttpServletResponse.SC_BAD_REQUEST) {
+            // An error status or a thrown exception releases the reservation so a
+            // genuine retry re-executes rather than replaying a stale error. A
+            // redirect is a success: a POST that created something answers one.
             engine.release(key, fenceToken);
             return;
         }
@@ -216,7 +213,7 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
         try {
             engine.complete(key, fenceToken, capture(response), policy.ttl());
         } catch (EffectRolledBackException e) {
-            // The store rolled the handler's effect back at commit. The 2xx the
+            // The store rolled the handler's effect back at commit. The response the
             // handler produced is still only buffered (IdempotencyFilter), so
             // replace it rather than tell the client something happened that didn't.
             int handlerStatus = response.getStatus();
@@ -240,7 +237,7 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
     }
 
     /**
-     * The captured 2xx response. It is buffered by the {@link ContentCachingResponseWrapper}
+     * The captured response. It is buffered by the {@link ContentCachingResponseWrapper}
      * that {@link CapturingHttpServletResponse#startCapture()} put in place, which may sit underneath wrappers
      * added by later filters (e.g. Spring Security's). If that wrapper isn't in
      * the chain at all there is nothing to capture, but the effect did run - the

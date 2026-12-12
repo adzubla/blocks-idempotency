@@ -17,11 +17,13 @@ import java.util.Set;
  */
 public final class ResponseReplayer {
 
+    /** Flags a replayed response. */
+    public static final String REPLAYED_HEADER = "Idempotency-Replayed";
+
     private ResponseReplayer() {
     }
 
-    public static void replay(HttpServletResponse response, CachedResponse cached, String replayedHeaderName, String[] headerDenylist)
-            throws IOException {
+    public static void replay(HttpServletResponse response, CachedResponse cached, String[] headerDenylist) throws IOException {
         // First: a filter may add its headers only once the status is known.
         response.setStatus(cached.status());
         Set<String> denylist = ResponseCapture.denylist(headerDenylist);
@@ -30,7 +32,7 @@ public final class ResponseReplayer {
                 values.forEach(value -> response.addHeader(name, value));
             }
         });
-        response.setHeader(replayedHeaderName, "true");
+        response.setHeader(REPLAYED_HEADER, "true");
         if (cached.hasBody()) {
             response.getOutputStream().write(cached.body());
         }

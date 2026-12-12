@@ -1,9 +1,9 @@
 package io.adzubla.blocks.idempotency.messaging.kafka.validation;
 
+import io.adzubla.blocks.idempotency.annotation.Idempotent;
 import io.adzubla.blocks.idempotency.config.IdempotencyProperties;
 import io.adzubla.blocks.idempotency.messaging.core.validation.AbstractMessagingListenerValidator;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.kafka.annotation.KafkaListener;
 
 import java.lang.reflect.Method;
@@ -11,8 +11,8 @@ import java.lang.reflect.Method;
 /**
  * Kafka-specific specialization of {@link AbstractMessagingListenerValidator}
  * (the counterpart of the RabbitMQ and JMS validators): the shared {@code
- * header}/{@code fieldPath}/{@code ttl}/{@code store}/WAIT checks and the
- * bean-scanning mechanism live in the base; this class supplies only the
+ * header}/{@code fieldPath}/{@code ttl}/{@code store}/WAIT checks
+ * live in the base; this class supplies only the
  * Kafka-specific seams - the {@code @KafkaListener} marker, the {@link
  * ConsumerRecord} parameter requirement (the advice resolves the key and
  * fingerprint from it, so a POJO/{@code @Payload}-only listener would
@@ -23,8 +23,8 @@ import java.lang.reflect.Method;
  */
 public class KafkaIdempotentListenerValidator extends AbstractMessagingListenerValidator {
 
-    public KafkaIdempotentListenerValidator(ConfigurableListableBeanFactory beanFactory, IdempotencyProperties properties) {
-        super(beanFactory, properties);
+    public KafkaIdempotentListenerValidator(IdempotencyProperties properties) {
+        super(properties);
     }
 
     @Override
@@ -33,7 +33,7 @@ public class KafkaIdempotentListenerValidator extends AbstractMessagingListenerV
     }
 
     @Override
-    protected void validateSignature(Method method) {
+    protected void validateListener(Method method, Idempotent annotation) {
         for (Class<?> parameterType : method.getParameterTypes()) {
             if (ConsumerRecord.class.isAssignableFrom(parameterType)) {
                 return;

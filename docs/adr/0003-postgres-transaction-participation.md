@@ -41,10 +41,10 @@ around its own `reserve`/`complete`/`release` calls. `IdempotencyInterceptor` an
   handler with **no** `@Transactional` at all still has its plain
   `JdbcTemplate`/JPA calls participate, since Spring's resource binding is
   thread-local and doesn't require the call site itself to be annotated.
-- **`complete()`** (2xx path) runs the best-effort response `UPDATE` against the
+- **`complete()`** (2xx or 3xx path) runs the best-effort response `UPDATE` against the
   still-bound connection, then commits. `INSERT` + the handler's own writes + the
   response `UPDATE` all commit atomically.
-- **`release()`** (non-2xx/exception path, Slice 004) just **rolls back** — no
+- **`release()`** (4xx, 5xx or exception path, Slice 004) just **rolls back** — no
   `DELETE` needed. Rollback natively undoes the `INSERT` along with everything
   else, which is a stronger and cheaper guarantee than an explicit `DELETE` run in
   a separate statement.
@@ -198,3 +198,13 @@ capture.
   scope now records its key; `reserve()` rolls back a leftover scope
   (logging `WARN`) before opening its own transaction. Since 2026-12-12 (issue 071)
   that includes one for the *same* key, which used to be joined.
+- **A status below 400 commits, and an error status rolls back (2026-12-12, issue
+  073).** Only `2xx` used to commit, so a handler that created an order and answered
+  `303 See Other` had its order rolled back while the client was sent to it.
+  Redirects now complete like any other success. A `4xx` still rolls back, even when
+  the handler returned it on purpose (a declined payment): the key is released, the
+  retry runs the handler again, and keeping the writes would repeat them. What must
+  survive an error response, such as a record of the attempt, goes in its own
+  transaction (`REQUIRES_NEW`). Servlet containers commit the response on
+  `sendRedirect`, before the store does, so `CapturingHttpServletResponse` only
+  records the status and the `Location` while it is capturing.

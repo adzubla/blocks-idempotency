@@ -31,7 +31,7 @@ class IdempotencyEngineMetricsTest {
 
     private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
     private final InMemoryIdempotencyStore store = new InMemoryIdempotencyStore();
-    private final IdempotencyEngine engine = new IdempotencyEngine(store, Duration.ofMillis(100), new MicrometerIdempotencyMetrics(registry));
+    private final IdempotencyEngine engine = new IdempotencyEngine(store, new MicrometerIdempotencyMetrics(registry));
     private final Duration lockTtl = Duration.ofSeconds(30);
     private final Duration responseTtl = Duration.ofHours(24);
     private final Duration waitTimeout = Duration.ofSeconds(5);
@@ -75,8 +75,7 @@ class IdempotencyEngineMetricsTest {
         // Proves the counter is centralized across all three Reject call
         // sites (immediate REJECT, WAIT-timeout, key-gone), not just the
         // immediate one covered above.
-        IdempotencyEngine waitEngine = new IdempotencyEngine(
-                store, Duration.ofMillis(15), new MicrometerIdempotencyMetrics(registry));
+        IdempotencyEngine waitEngine = new IdempotencyEngine(store, new MicrometerIdempotencyMetrics(registry));
         EffectiveKey key = new EffectiveKey("/orders", "POST", "", "key-4");
         engine.before(key, "fp", lockTtl, openPosture, rejectMode, waitTimeout);
 
