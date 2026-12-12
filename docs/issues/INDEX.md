@@ -167,3 +167,15 @@ slices are **AFK** and `needs-triage`.
 | [066](066-postgres-cleanup-unbatched-delete.md) | Postgres cleanup sweep is a single unbatched `DELETE` | AFK | — |
 | [067](067-unauthenticated-shared-key-space-oracle.md) | Unauthenticated routes share one key space (existence oracle for body-field keys) | AFK | — |
 | [068](068-messaging-duplicates-counted-as-response-unavailable.md) | Messaging duplicates are counted as `response_unavailable` (should be a distinct outcome) | AFK | — |
+
+## Batch 10 — error-handler integration spike (2026-12-12)
+
+Found by a spike combining this library with `blocks-error-handler`, then checked
+against the code here. 069 implements
+[ADR 0009](../adr/0009-commit-failures-go-through-exception-resolvers.md). Both are
+`ready-for-agent`.
+
+| # | Slice | Type | Blocked by |
+|---|-------|------|-----------|
+| [069](069-commit-failure-bypasses-exception-handlers.md) | Postgres commit failure (incl. JPA flush) answers an empty 500 instead of the application's error | AFK | — |
+| [070](070-replay-duplicates-current-response-headers.md) | Replay duplicates headers already on the response: breaks CORS, two `X-Trace-Id` | AFK | — |
