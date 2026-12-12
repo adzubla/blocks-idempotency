@@ -79,7 +79,8 @@ not stacked checks: each request uses one strategy and produces one effective ke
 - **Replayed response**: signaled with header `Idempotency-Replayed: true` +
   metrics (one counter per outcome: replay, collision, concurrency, fail-open,
   fail-closed, response-unavailable, duplicate-skipped). Headers reproduced
-  via a **denylist** of volatile ones; `Set-Cookie` is **always** blocked.
+  via a **denylist** of volatile ones; `Set-Cookie` is **always** blocked. A header
+  the current response already has (CORS, set by a filter) keeps its current value.
 - **Unavailable response**: when the effect completed but the response can't be
   replayed (body over `max-body-size`, or the response-capture filter missing from the chain), the key is
   kept **completed without a replayable body** and a retry gets **409** with reason

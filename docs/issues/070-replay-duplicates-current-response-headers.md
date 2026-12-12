@@ -1,7 +1,7 @@
 # Slice 070 — Replay duplicates headers already on the response (breaks CORS, two `X-Trace-Id`)
 
 > Source: spike handoff, `blocks-error-handler` × `blocks-idempotency` (2026-12-12), extended by a probe in this repo · Type: AFK
-> Status: ready-for-agent
+> Status: done
 
 Severity: **high** for browser clients on another origin, medium otherwise. Affects
 every store: capture and replay are in the web module.
@@ -57,13 +57,23 @@ Considered and not chosen:
 
 ## Acceptance criteria
 
-- [ ] A cross-origin replay carries exactly one `Access-Control-Allow-Origin`, the current request's origin, and one `Access-Control-Allow-Credentials`.
-- [ ] A header set by a filter, both before the handler and when the status is set, appears once on replay with the current request's value.
-- [ ] A handler header with several values (e.g. `Link`) is still replayed in full.
-- [ ] `X-Trace-Id` isn't replayed by default, even when the current request has none.
-- [ ] A record stored with a header that is now on the denylist replays without it.
-- [ ] README updated: the `idempotency.replay.header-denylist` row (default and that it applies at replay) and the description of a replay (headers already on the response win, so it isn't strictly verbatim). `CONTEXT.md`'s "Replayed response" matches.
+- [x] A cross-origin replay carries exactly one `Access-Control-Allow-Origin`, the current request's origin, and one `Access-Control-Allow-Credentials`.
+- [x] A header set by a filter, both before the handler and when the status is set, appears once on replay with the current request's value.
+- [x] A handler header with several values (e.g. `Link`) is still replayed in full.
+- [x] `X-Trace-Id` isn't replayed by default, even when the current request has none.
+- [x] A record stored with a header that is now on the denylist replays without it.
+- [x] README updated: the `idempotency.replay.header-denylist` row (default and that it applies at replay) and the description of a replay (headers already on the response win, so it isn't strictly verbatim). `CONTEXT.md`'s "Replayed response" matches.
 
 ## Blocked by
 
 —
+
+## Comments
+
+- 2026-12-12 — Implemented in `ResponseReplayer`, which now takes the denylist and
+  shares its construction with `ResponseCapture`. Covered by
+  `ReplayHeadersEndToEndTest` (CORS, headers a filter sets before the handler and on
+  the status, `X-Trace-Id`, the handler's own headers) and `ResponseReplayerTest`
+  (records stored before a denylist change). An application that sets
+  `idempotency.replay.header-denylist` itself replaces the default, so it has to add
+  `X-Trace-Id` to its own list.

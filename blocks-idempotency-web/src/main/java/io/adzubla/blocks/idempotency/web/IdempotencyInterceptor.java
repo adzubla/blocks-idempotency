@@ -145,7 +145,8 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
                 policy.whenInProgress(), properties.getWaitTimeout());
 
         if (decision instanceof EngineDecision.Replay replay) {
-            ResponseReplayer.replay(response, replay.response(), properties.getReplay().getHeaderName());
+            ResponseReplayer.replay(response, replay.response(), properties.getReplay().getHeaderName(),
+                    properties.getReplay().getHeaderDenylist());
             return false;
         }
         if (decision instanceof EngineDecision.Collision) {

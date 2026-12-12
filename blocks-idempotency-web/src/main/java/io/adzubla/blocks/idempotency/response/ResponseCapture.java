@@ -26,9 +26,7 @@ public final class ResponseCapture {
     }
 
     public static CachedResponse capture(ContentCachingResponseWrapper response, String[] headerDenylist, DataSize maxBodySize) {
-        Set<String> denylist = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-        denylist.addAll(Arrays.asList(headerDenylist));
-        denylist.add("Set-Cookie");
+        Set<String> denylist = denylist(headerDenylist);
 
         Map<String, List<String>> headers = new LinkedHashMap<>();
         for (String name : response.getHeaderNames()) {
@@ -44,5 +42,13 @@ public final class ResponseCapture {
         byte[] content = response.getContentAsByteArray();
         byte[] body = content.length <= maxBodySize.toBytes() ? content : null;
         return new CachedResponse(response.getStatus(), headers, body);
+    }
+
+    /** The header names never replayed, case-insensitive: the configured ones plus {@code Set-Cookie}. */
+    static Set<String> denylist(String[] headerDenylist) {
+        Set<String> denylist = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        denylist.addAll(Arrays.asList(headerDenylist));
+        denylist.add("Set-Cookie");
+        return denylist;
     }
 }

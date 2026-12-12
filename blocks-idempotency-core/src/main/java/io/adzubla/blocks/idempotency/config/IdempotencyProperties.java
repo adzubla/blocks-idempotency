@@ -90,7 +90,7 @@ public class IdempotencyProperties {
     public static class Replay {
         private String headerName = "Idempotency-Replayed";
         /** Volatile headers not reproduced on replay. {@code Set-Cookie} is always blocked regardless. */
-        private String[] headerDenylist = {"Date", "Set-Cookie", "traceparent", "tracestate"};
+        private String[] headerDenylist = {"Date", "Set-Cookie", "traceparent", "tracestate", "X-Trace-Id"};
 
         public String getHeaderName() { return headerName; }
         public void setHeaderName(String headerName) { this.headerName = headerName; }

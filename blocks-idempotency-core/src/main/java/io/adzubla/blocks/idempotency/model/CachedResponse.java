@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * A captured 2xx response, replayed verbatim on a repeat. Headers are already
+ * A captured 2xx response, replayed on a repeat. Headers are already
  * filtered by the denylist ({@code Set-Cookie} always removed); {@code body} may be
  * {@code null} when the effect completed but its response is not replayable
  * (body over {@code max-body-size}, or the web capture filter wasn't in the chain).

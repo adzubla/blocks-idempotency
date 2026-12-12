@@ -573,7 +573,9 @@ parsing a body. Only the in-progress-duplicate case additionally carries
 `Retry-After`, since it alone means "resend with the same key." Every
 rejection also has a Problem Details body whose `code` is `IDEMPOTENCY_`
 followed by the reason in upper case, e.g. `IDEMPOTENCY_COLLISION`; a `2xx`
-replay reproduces the original captured response verbatim.
+replay reproduces the original status, body and headers, except headers on
+`idempotency.replay.header-denylist` and those the current response already has
+(CORS, or anything a filter sets), which keep the current request's value.
 
 | Status                | Meaning                                                                           | Exception                                 | `Idempotency-Reject-Reason`          | Other headers                          | Body `code`                                    |
 |-----------------------|-----------------------------------------------------------------------------------|-------------------------------------------|--------------------------------------|----------------------------------------|------------------------------------------------|
@@ -1242,7 +1244,7 @@ annotation always wins.
 | `idempotency.scope.principal-enabled` | `true` | HTTP | Include the authenticated principal in the effective key. |
 | `idempotency.scope.principal-claim` | `sub` | HTTP | Passed unchanged to the `PrincipalClaimResolver` bean. The default resolver ignores it and uses `Principal#getName()`. |
 | `idempotency.replay.header-name` | `Idempotency-Replayed` | HTTP | Header that flags a replayed response. |
-| `idempotency.replay.header-denylist` | `Date,Set-Cookie,traceparent,tracestate` | HTTP | Headers not reproduced on a replay. `Set-Cookie` is never replayed, even if you remove it from this list. |
+| `idempotency.replay.header-denylist` | `Date,Set-Cookie,traceparent,tracestate,X-Trace-Id` | HTTP | Headers not reproduced on a replay. Also applied to records stored before the list changed. `Set-Cookie` is never replayed, even if you remove it from this list. |
 | `idempotency.metrics.enabled` | `true` | all | Record the `idempotency.outcomes` counter ([10](#10-observability)). Needs a `MeterRegistry` bean. |
 
 ### 9.2. Store and transport settings

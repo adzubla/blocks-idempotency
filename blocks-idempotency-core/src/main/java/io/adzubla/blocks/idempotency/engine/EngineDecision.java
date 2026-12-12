@@ -39,7 +39,7 @@ public sealed interface EngineDecision {
     record FailClosed() implements EngineDecision {
     }
 
-    /** A completed record already exists; the caller should replay it verbatim. */
+    /** A completed record already exists; the caller should replay it. */
     record Replay(CachedResponse response) implements EngineDecision {
     }
 

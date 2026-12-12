@@ -172,7 +172,7 @@ slices are **AFK** and `needs-triage`.
 
 Found by a spike combining this library with `blocks-error-handler`, then checked
 against the code here. 069 implements
-[ADR 0009](../adr/0009-commit-failures-go-through-exception-resolvers.md). Both are
+[ADR 0009](../adr/0009-commit-failures-go-through-exception-resolvers.md). 070 is done, 069 is
 `ready-for-agent`.
 
 | # | Slice | Type | Blocked by |
