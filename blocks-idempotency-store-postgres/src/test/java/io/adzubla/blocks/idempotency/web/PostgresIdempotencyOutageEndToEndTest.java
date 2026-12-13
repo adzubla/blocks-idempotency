@@ -3,9 +3,12 @@ package io.adzubla.blocks.idempotency.web;
 import io.adzubla.blocks.idempotency.annotation.Idempotent;
 import io.adzubla.blocks.idempotency.store.postgres.PostgresIdempotencyStore;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
@@ -49,6 +52,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         // request against the stopped container in this test take half a minute.
         properties = "spring.datasource.hikari.connection-timeout=2000")
 @AutoConfigureMockMvc
+@ExtendWith(OutputCaptureExtension.class)
 class PostgresIdempotencyOutageEndToEndTest {
 
     @Container
@@ -62,7 +66,7 @@ class PostgresIdempotencyOutageEndToEndTest {
     private AtomicInteger handlerInvocations;
 
     @Test
-    void aStoppedPostgresFailsOpenOrClosedAsConfigured() throws Exception {
+    void aStoppedPostgresFailsOpenOrClosedAsConfigured(CapturedOutput output) throws Exception {
         // Sanity check while Postgres is still up: both endpoints work normally.
         mockMvc.perform(post("/orders-open")
                         .header(Idempotent.IDEMPOTENCY_KEY_HEADER, "sanity-open")
@@ -95,6 +99,13 @@ class PostgresIdempotencyOutageEndToEndTest {
                         .content("{}"))
                 .andExpect(status().isServiceUnavailable());
         assertThat(handlerInvocations.get()).isEqualTo(invocationsBeforeOutage + 1);
+
+        // One line per affected request, so a long outage doesn't bury everything else, and with the cause.
+        assertThat(output.getAll().lines().filter(line -> line.contains(" WARN ") && line.contains("i.a.b.i.")))
+                .satisfiesExactly(
+                        open -> assertThat(open).contains("store unavailable for /orders-open POST key=outage-open - failing open"),
+                        closed -> assertThat(closed).contains("store unavailable for /orders-closed POST key=outage-closed - failing closed"));
+        assertThat(output).contains("Caused by: org.springframework.transaction");
     }
 
     @Configuration(proxyBeanMethods = false)

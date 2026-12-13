@@ -21,4 +21,14 @@ public final class KeyFormat {
     public static boolean isValid(String rawKey, int maxLength) {
         return rawKey.length() <= maxLength && CHARSET.matcher(rawKey).matches();
     }
+
+    /**
+     * Why {@link #isValid} refused {@code rawKey}, for logs. Never includes the value: it is unchecked input,
+     * of any length and with any characters, line breaks included.
+     */
+    public static String describeInvalid(String rawKey, int maxLength) {
+        return rawKey.length() > maxLength
+                ? "key value invalid (length " + rawKey.length() + ", the maximum is " + maxLength + ")"
+                : "key value invalid (has characters other than A-Z a-z 0-9 _ . : -)";
+    }
 }

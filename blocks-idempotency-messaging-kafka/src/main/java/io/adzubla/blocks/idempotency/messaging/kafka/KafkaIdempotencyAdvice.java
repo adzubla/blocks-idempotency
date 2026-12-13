@@ -118,7 +118,9 @@ public class KafkaIdempotencyAdvice extends AbstractMessagingIdempotencyAdvice {
 
         @Override
         public Object deadLetter(String reason, String value) {
-            log.debug("Idempotency {} - routing to dead-letter: topic={} listener={} key={}", reason, record.topic(), listenerId, value);
+            // WARN: the listener never sees this record, and to Kafka it looks consumed.
+            log.warn("Idempotency {} - moving the record to {}: topic={} partition={} offset={} listener={} key={}", reason,
+                    deadLetterPublisher.deadLetterTopic(record), record.topic(), record.partition(), record.offset(), listenerId, value);
             deadLetterPublisher.publish(record);
             return null;
         }

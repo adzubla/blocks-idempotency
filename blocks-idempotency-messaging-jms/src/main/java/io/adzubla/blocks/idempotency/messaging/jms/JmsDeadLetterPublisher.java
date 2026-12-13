@@ -50,7 +50,7 @@ public class JmsDeadLetterPublisher {
         jmsTemplate.send(deadLetterDestination(destinationName), session -> copy(message, session));
     }
 
-    private String deadLetterDestination(String destinationName) {
+    String deadLetterDestination(String destinationName) {
         return destinationName + deadLetterSuffix;
     }
 

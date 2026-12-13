@@ -149,8 +149,9 @@ public class JmsIdempotencyAdvice extends AbstractMessagingIdempotencyAdvice {
         @Override
         public Object deadLetter(String reason, String value) {
             String destination = destination();
-            log.debug("Idempotency {} - routing to dead-letter destination: destination={} listener={} key={}", reason, destination,
-                    listenerId, value);
+            // WARN: the listener never sees this message, and to the broker it looks consumed.
+            log.warn("Idempotency {} - moving the message to {}: destination={} listener={} key={}", reason,
+                    deadLetterPublisher.deadLetterDestination(destination), destination, listenerId, value);
             deadLetterPublisher.publish(message, destination);
             return null;
         }

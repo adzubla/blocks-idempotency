@@ -111,7 +111,7 @@ class AbstractMessagingIdempotencyAdviceTest {
 
         assertThat(invocations.get()).isZero();
         assertThat(delivery.deadLetterCalls).isEqualTo(1);
-        assertThat(delivery.lastDeadLetterReason).isEqualTo("key missing but required");
+        assertThat(delivery.lastDeadLetterReason).startsWith("key missing but required (header=");
         assertThat(delivery.lastDeadLetterValue).isEqualTo("n/a");
         assertThat(result).isSameAs(FakeMessageDelivery.DEAD_LETTERED);
     }
@@ -134,8 +134,8 @@ class AbstractMessagingIdempotencyAdviceTest {
 
         assertThat(invocations.get()).isZero();
         assertThat(delivery.deadLetterCalls).isEqualTo(1);
-        assertThat(delivery.lastDeadLetterReason).isEqualTo("key value invalid (size/charset)");
-        assertThat(delivery.lastDeadLetterValue).isEqualTo("not a valid key!");
+        assertThat(delivery.lastDeadLetterReason).startsWith("key value invalid").doesNotContain("not a valid key!");
+        assertThat(delivery.lastDeadLetterValue).isEqualTo("n/a");
     }
 
     @Test

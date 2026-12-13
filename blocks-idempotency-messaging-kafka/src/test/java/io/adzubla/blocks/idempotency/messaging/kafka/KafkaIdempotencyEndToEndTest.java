@@ -16,10 +16,13 @@ import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.annotation.EnableKafka;
@@ -55,6 +58,7 @@ import static org.awaitility.Awaitility.await;
  * module) - the module itself only ever needs {@code IdempotencyEngineRegistry}
  * + {@code IdempotencyProperties}, both from {@code blocks-idempotency-core}.
  */
+@ExtendWith(OutputCaptureExtension.class)
 @SpringBootTest(classes = KafkaIdempotencyEndToEndTest.TestApplication.class,
         properties = "idempotency.default-store=" + InMemoryIdempotencyStore.QUALIFIER)
 @EmbeddedKafka(partitions = 1, topics = {"orders", "orders.DLT", "orders-fail-closed"})
@@ -109,7 +113,7 @@ class KafkaIdempotencyEndToEndTest {
     }
 
     @Test
-    void collisionWithADifferentBodyIsRoutedToTheDeadLetterTopicInsteadOfInvokingTheListener() {
+    void collisionWithADifferentBodyIsRoutedToTheDeadLetterTopicInsteadOfInvokingTheListener(CapturedOutput output) {
         send("key-collision", "{\"amount\":10}");
         await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> assertThat(listenerInvocations.get()).isEqualTo(1));
 
@@ -128,6 +132,9 @@ class KafkaIdempotencyEndToEndTest {
 
         // The original delivery's own completion is unaffected - the listener never ran a second time.
         assertThat(listenerInvocations.get()).isEqualTo(1);
+        // The message looks consumed, so the log must say where it went.
+        assertThat(output.getAll().lines().filter(line -> line.contains("collision (fingerprint mismatch)")))
+                .singleElement().asString().contains(" WARN ", "moving the record to orders.DLT: topic=orders partition=0 offset=", "key=key-collision");
     }
 
     @Test

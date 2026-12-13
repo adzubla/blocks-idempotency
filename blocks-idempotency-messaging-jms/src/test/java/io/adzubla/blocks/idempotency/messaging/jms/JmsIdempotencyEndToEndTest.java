@@ -12,10 +12,13 @@ import jakarta.jms.TextMessage;
 import org.apache.activemq.artemis.core.settings.impl.AddressSettings;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.artemis.autoconfigure.ArtemisConfigurationCustomizer;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jms.annotation.EnableJms;
@@ -41,6 +44,7 @@ import static org.awaitility.Awaitility.await;
  * module itself only ever needs {@code IdempotencyEngineRegistry} + {@code
  * IdempotencyProperties}, both from {@code blocks-idempotency-core}.
  */
+@ExtendWith(OutputCaptureExtension.class)
 @SpringBootTest(classes = JmsIdempotencyEndToEndTest.TestApplication.class,
         properties = {"idempotency.default-store=" + InMemoryIdempotencyStore.QUALIFIER, "spring.artemis.mode=embedded"})
 class JmsIdempotencyEndToEndTest {
@@ -93,7 +97,7 @@ class JmsIdempotencyEndToEndTest {
     }
 
     @Test
-    void collisionWithADifferentBodyIsRoutedToTheDeadLetterDestinationInsteadOfInvokingTheListener() {
+    void collisionWithADifferentBodyIsRoutedToTheDeadLetterDestinationInsteadOfInvokingTheListener(CapturedOutput output) {
         send("key-collision", "{\"amount\":10}");
         await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> assertThat(listenerInvocations.get()).isEqualTo(1));
 
@@ -108,6 +112,9 @@ class JmsIdempotencyEndToEndTest {
 
         // The original delivery's own completion is unaffected - the listener never ran a second time.
         assertThat(listenerInvocations.get()).isEqualTo(1);
+        // The message looks consumed, so the log must say where it went.
+        assertThat(output.getAll().lines().filter(line -> line.contains("collision (fingerprint mismatch)")))
+                .singleElement().asString().contains(" WARN ", ".DLQ: destination=", "key=key-collision");
     }
 
     @Test

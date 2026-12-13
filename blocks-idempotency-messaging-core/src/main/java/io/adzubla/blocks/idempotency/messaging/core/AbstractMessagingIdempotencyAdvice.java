@@ -91,13 +91,14 @@ public abstract class AbstractMessagingIdempotencyAdvice {
                 : BodyFieldKeyStrategy.resolve(body, annotation.fieldPath());
         if (rawKey.isEmpty()) {
             if (policy.keyRequired()) {
-                return delivery.deadLetter("key missing but required", "n/a");
+                return delivery.deadLetter("key missing but required ("
+                        + IdempotentAnnotationChecks.keyStrategy(annotation, delivery.defaultHeader()) + ")", "n/a");
             }
             // keyRequired=false: protection is a client opt-in - pass through unprotected, nothing cached.
             return joinPoint.proceed();
         }
         if (!KeyFormat.isValid(rawKey.get(), properties.getKey().getMaxLength())) {
-            return delivery.deadLetter("key value invalid (size/charset)", rawKey.get());
+            return delivery.deadLetter(KeyFormat.describeInvalid(rawKey.get(), properties.getKey().getMaxLength()), "n/a");
         }
 
         EffectiveKey key = MessagingEffectiveKeyFactory.create(delivery.destination(), delivery.listenerId(), rawKey.get());

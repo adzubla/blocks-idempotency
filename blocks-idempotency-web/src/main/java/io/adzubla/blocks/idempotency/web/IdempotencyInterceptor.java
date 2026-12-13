@@ -26,6 +26,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 import org.springframework.web.servlet.HandlerInterceptor;
@@ -121,7 +122,8 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
                 : BodyFieldKeyStrategy.resolve(body, annotation.fieldPath());
         if (rawKey.isEmpty()) {
             if (policy.keyRequired()) {
-                log.debug("Idempotency key missing but required: {} {}", request.getMethod(), request.getRequestURI());
+                log.debug("Idempotency key missing but required: {} {} {}", request.getRequestURI(), request.getMethod(),
+                        IdempotentAnnotationChecks.keyStrategy(annotation, Idempotent.IDEMPOTENCY_KEY_HEADER));
                 throw new IdempotencyKeyRequiredException();
             }
             // keyRequired=false: protection is a client opt-in - pass through
@@ -129,7 +131,9 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
             return true;
         }
         if (!KeyFormat.isValid(rawKey.get(), properties.getKey().getMaxLength())) {
-            log.debug("Idempotency key value invalid (size/charset): {} {}", request.getMethod(), request.getRequestURI());
+            log.debug("Idempotency {}: {} {} {}", KeyFormat.describeInvalid(rawKey.get(), properties.getKey().getMaxLength()),
+                    request.getRequestURI(), request.getMethod(),
+                    IdempotentAnnotationChecks.keyStrategy(annotation, Idempotent.IDEMPOTENCY_KEY_HEADER));
             throw new IdempotencyKeyInvalidException();
         }
 
@@ -211,7 +215,7 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
 
         IdempotencyPolicy policy = (IdempotencyPolicy) request.getAttribute(ATTR_POLICY);
         try {
-            engine.complete(key, fenceToken, capture(response), policy.ttl());
+            engine.complete(key, fenceToken, capture(key, response), policy.ttl());
         } catch (EffectRolledBackException e) {
             // The store rolled the handler's effect back at commit. The response the
             // handler produced is still only buffered (IdempotencyFilter), so
@@ -230,9 +234,10 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
         if (response.isCommitted() || response.getStatus() >= HttpServletResponse.SC_INTERNAL_SERVER_ERROR) {
             log.error(message, response.getStatus(), handlerStatus, key.route(), key.handler(), key.value(), e);
         } else {
-            // No stack trace: the store has already logged it.
+            // No stack trace for an ordinary outcome, but the database's whole message: it names the constraint and
+            // the value that broke it. On one line, as Postgres puts the value on a second one.
             log.warn(message + ": {}", response.getStatus(), handlerStatus, key.route(), key.handler(), key.value(),
-                    String.valueOf(e.getCause()));
+                    String.valueOf(NestedExceptionUtils.getMostSpecificCause(e.getCause())).replaceAll("\\s*\\R\\s*", " "));
         }
     }
 
@@ -244,13 +249,20 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
      * record is completed without a body ({@code response_unavailable} on a
      * repeat) rather than left to expire and re-execute.
      */
-    private CachedResponse capture(HttpServletResponse response) {
+    private CachedResponse capture(EffectiveKey key, HttpServletResponse response) {
         ContentCachingResponseWrapper wrapper = WebUtils.getNativeResponse(response, ContentCachingResponseWrapper.class);
         if (wrapper == null) {
-            log.warn("IdempotencyFilter is not in the filter chain - the response can't be captured for replay");
+            log.warn("IdempotencyFilter is not in the filter chain - the response of {} {} can't be captured, duplicates will get "
+                    + "409 response_unavailable", key.route(), key.handler());
             return new CachedResponse(response.getStatus(), Map.of(), null);
         }
-        return ResponseCapture.capture(wrapper, properties.getReplay().getHeaderDenylist(), properties.getMaxBodySize());
+        CachedResponse captured = ResponseCapture.capture(wrapper, properties.getReplay().getHeaderDenylist(), properties.getMaxBodySize());
+        if (!captured.hasBody()) {
+            log.debug("Response over idempotency.max-body-size ({} bytes, the maximum is {}), duplicates will get "
+                    + "409 response_unavailable: {} {} key={}", wrapper.getContentSize(), properties.getMaxBodySize().toBytes(),
+                    key.route(), key.handler(), key.value());
+        }
+        return captured;
     }
 
     /**

@@ -55,7 +55,7 @@ public interface MessageDelivery {
      * dead-letters it. Any returned value is propagated as the advice result.
      *
      * @param reason short human-readable cause, for logging and (RabbitMQ) the rejection message
-     * @param value  the offending key value, or {@code "n/a"} when no key was resolvable
+     * @param value  the key value, or {@code "n/a"} when it is missing or invalid
      */
     Object deadLetter(String reason, String value) throws Throwable;
 }

@@ -69,7 +69,7 @@ public class KafkaDeadLetterPublisher {
                 + " failed - message not acked, awaiting redelivery", cause);
     }
 
-    private String deadLetterTopic(ConsumerRecord<?, ?> record) {
+    String deadLetterTopic(ConsumerRecord<?, ?> record) {
         return record.topic() + deadLetterSuffix;
     }
 }

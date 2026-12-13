@@ -171,11 +171,13 @@ public class IdempotencyEngine {
 
     private EngineDecision applyStoreFailurePosture(EffectiveKey key, String metricRoute, OnStoreFailure onStoreFailure, StoreUnavailableException cause) {
         if (onStoreFailure == OnStoreFailure.CLOSED) {
-            log.warn("Idempotency store unavailable for {} {} - failing closed (503)", key.route(), key.handler(), cause);
+            log.warn("Idempotency store unavailable for {} {} key={} - failing closed (handler not run)", key.route(), key.handler(),
+                    key.value(), cause);
             metrics.record(Outcome.FAIL_CLOSED, metricRoute, key.handler());
             return new EngineDecision.FailClosed();
         }
-        log.warn("Idempotency store unavailable for {} {} - failing open (unprotected)", key.route(), key.handler(), cause);
+        log.warn("Idempotency store unavailable for {} {} key={} - failing open (handler runs unprotected)", key.route(), key.handler(),
+                key.value(), cause);
         metrics.record(Outcome.FAIL_OPEN, metricRoute, key.handler());
         return new EngineDecision.ProceedUnprotected();
     }
@@ -201,7 +203,8 @@ public class IdempotencyEngine {
             // execution, in before()). The record simply won't be cached
             // until the store recovers - swallow rather than fail the
             // already-completed request out from under the caller.
-            log.warn("Idempotency store unavailable while completing {} {} key={} - response won't be cached",
+            log.warn("Idempotency store unavailable while completing {} {} key={} - the handler ran, but wasn't recorded: "
+                    + "a duplicate may run it again once the reservation expires",
                     key.route(), key.handler(), key.value(), e);
         }
     }
@@ -221,7 +224,8 @@ public class IdempotencyEngine {
         } catch (StoreUnavailableException e) {
             // Same rationale as complete(): the effect already ran (or
             // failed) - nothing left to protect by escalating here.
-            log.warn("Idempotency store unavailable while releasing {} {} key={}", key.route(), key.handler(), key.value(), e);
+            log.warn("Idempotency store unavailable while releasing {} {} key={} - a retry may be refused until the reservation expires",
+                    key.route(), key.handler(), key.value(), e);
         }
     }
 }

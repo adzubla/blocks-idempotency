@@ -179,13 +179,12 @@ public class RedisIdempotencyStore implements IdempotencyStore {
      * Connection reset}, as opposed to a clean timeout or connection-refused). Without catching it too,
      * that shape of failure - which real Redis outages genuinely produce, not just a clean timeout -
      * leaks past this method as a raw 500 instead of going through the configured {@code
-     * onStoreFailure} posture.
+     * onStoreFailure} posture. Not logged here: the engine logs it, with this cause.
      */
     private <T> T guarded(Supplier<T> redisOperation) {
         try {
             return redisOperation.get();
         } catch (DataAccessResourceFailureException | QueryTimeoutException | RedisSystemException e) {
-            log.warn("Redis idempotency store unavailable", e);
             throw new StoreUnavailableException("Redis is unavailable", e);
         }
     }

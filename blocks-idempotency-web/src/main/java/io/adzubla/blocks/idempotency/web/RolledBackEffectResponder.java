@@ -76,7 +76,10 @@ class RolledBackEffectResponder {
                 }
             }
         } catch (RuntimeException e) {
-            log.warn("Resolving the failed commit of an idempotent effect failed", e);
+            // The cause itself, rethrown, is logged by the caller.
+            if (e != cause) {
+                log.warn("An exception resolver failed while answering the failed commit of an idempotent effect", e);
+            }
         }
         return false;
     }

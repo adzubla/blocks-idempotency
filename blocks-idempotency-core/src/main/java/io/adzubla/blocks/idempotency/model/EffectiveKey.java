@@ -34,4 +34,10 @@ public record EffectiveKey(String route, String handler, String principal, Strin
                 principal.getBytes(StandardCharsets.UTF_8),
                 value.getBytes(StandardCharsets.UTF_8));
     }
+
+    /** For logs and exception messages: leaves out the principal, which identifies a person. */
+    @Override
+    public String toString() {
+        return route + " " + handler + " key=" + value;
+    }
 }

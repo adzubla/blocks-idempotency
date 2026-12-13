@@ -1440,27 +1440,34 @@ In the table, `...` stands for `io.adzubla.blocks.idempotency`.
 | Level | Logger (package) | What you see |
 |-------|------------------|--------------|
 | `INFO` | `...validation`, `...messaging.core.validation` | At startup, one line per `@Idempotent` endpoint or listener with its key strategy and store, and for HTTP also `Idempotency configuration valid: N @Idempotent endpoint(s) validated`. If the line for a handler is missing, it isn't protected ([12](#12-troubleshooting)). |
-| `WARN` | `...engine` | The store is unavailable and the request or delivery was failed open or closed (a failed-closed message is left for redelivery). A store failure while completing or releasing a key (the response isn't cached, or the key stays reserved until `lock-ttl`). |
+| `WARN` | `...engine` | The store is unavailable (one line with the stack trace per affected call) and the request or delivery was failed open or closed (a failed-closed message is left for redelivery). A store failure while completing or releasing a key (the response isn't cached, or the key stays reserved until `lock-ttl`). |
+| `WARN` | `...messaging.kafka`, `...messaging.jms` | A message was moved to the dead-letter topic or queue, with the reason, where it came from and, on Kafka, its partition and offset. On RabbitMQ the listener container logs the rejection instead, also at `WARN`. |
 | `WARN` | `...web` | `IdempotencyFilter is not in the filter chain`: responses can't be captured, so duplicates get `409 response_unavailable`. |
-| `WARN` | `...store.redis` | The store is unreachable. Also `completion no-op ... reservation gone or superseded`: a handler outlasted `lock-ttl`, so its response wasn't cached ([6.3](#63-redis)). No metric records this, so alert on the log line. |
-| `WARN` | `...store.postgres` | The store is unreachable. At startup, `Could not check that the idempotency_record table exists`, for the same reason. A commit failed and the effect was rolled back. A reservation left unresolved on a thread was rolled back ([6.4](#64-postgres)). |
-| `ERROR` | `...web` | The Postgres commit failed after the handler succeeded, and the client got a `5xx` instead of the handler's response. |
-| `WARN` | `...web` | The same, but your exception handling answered it with another status, such as `409` for a duplicate. |
+| `WARN` | `...store.redis` | `completion no-op ... reservation gone or superseded`: a handler outlasted `lock-ttl`, so its response wasn't cached ([6.3](#63-redis)). No metric records this, so alert on the log line. |
+| `WARN` | `...store.postgres` | At startup, `Could not check that the idempotency_record table exists`: the database was unreachable. A reservation left unresolved on a thread was rolled back ([6.4](#64-postgres)). |
+| `ERROR` | `...web` | The Postgres commit failed after the handler succeeded, and the client got a `5xx` instead of the handler's response. Has the stack trace. For a listener, the container logs the failure, as it does for any exception. |
+| `WARN` | `...web` | The same, but your exception handling answered it with another status, such as `409` for a duplicate. One line with the database's message, including the value in conflict, without the stack trace. |
 | `ERROR` | `...store.postgres` | The expired-row sweep failed ([6.4](#64-postgres)). |
 | `DEBUG` | `...engine` | Each decision, tagged with route, handler and key: reserved, replayed, collision, concurrent duplicate rejected (with the reason), response unavailable, duplicate skipped, completed (with status), released, and a `WAIT` interrupted before the key resolved. |
-| `DEBUG` | `...web` | A request rejected for a missing or invalid key. |
-| `DEBUG` | `...messaging.core`, `...messaging.kafka`, `...messaging.rabbitmq`, `...messaging.jms` | A duplicate delivery acked without invoking the listener, a delivery failed for redelivery because its key is in progress, and a delivery routed to dead-lettering (with the reason). |
+| `DEBUG` | `...web` | A request rejected for a missing or invalid key, with the header or field the key was expected in. A response over `idempotency.max-body-size`, with its size. |
+| `DEBUG` | `...messaging.core`, `...messaging.kafka`, `...messaging.rabbitmq`, `...messaging.jms` | A duplicate delivery acked without invoking the listener, a delivery failed for redelivery because its key is in progress, and on RabbitMQ a delivery rejected for dead-lettering (with the reason). |
 | `DEBUG` | `...store.postgres` | A reservation that hit the lock timeout and was treated as in progress, and how many expired rows each sweep deleted. |
 
 Which level answers which question:
 - *"Why did this request get a 409/422, or run twice?"* Set `...engine` to `DEBUG`. Each outcome is one line.
-- *"Why was this message skipped, redelivered or dead-lettered?"* Set `...messaging` to `DEBUG`.
+- *"Why was this message dead-lettered?"* It's in the `WARN` lines, on by default.
+- *"Why was this message skipped or redelivered?"* Set `...messaging` to `DEBUG`.
 - *"Is the store healthy?"* Watch `WARN` and above. They are on by default, and each store-unavailable event is logged whatever the `onStoreFailure` posture.
 - *"Is protection on at all?"* The startup `INFO` lines.
 
-The `DEBUG` lines include the raw key value, which can be a business identifier
-such as an order id. Leave `DEBUG` off in production unless you are tracing a
-specific problem, or confirm that your keys aren't sensitive.
+The lines about one request or delivery include its path or destination and its
+key, at every level, so that you can find it. Don't use personal data as a key.
+`DEBUG` logs every key, not only those with a problem. The library never logs the
+principal, a body, a header other than the key, or a key it refused as invalid.
+
+A stack trace, or the `WARN` for a failed commit, can still carry data from its
+cause. Postgres, for example, names the column and value in a constraint violation:
+`Key (reference)=(A-1) already exists`.
 
 ## 11. Performance and sizing
 

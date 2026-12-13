@@ -38,6 +38,7 @@ import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -80,7 +81,11 @@ class CommitFailureEndToEndTest {
         assertThat(response.getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
         assertThat(response.getContentAsString()).contains("\"code\":\"DUPLICATE_VALUE\"").doesNotContain("created");
         assertThat(response.getContentLength()).isEqualTo(response.getContentAsByteArray().length);
-        assertThat(interceptorLog(output)).contains(" WARN ").doesNotContain(" ERROR ");
+        // The database's whole message, on one line: the value that broke the constraint is needed to troubleshoot.
+        assertThat(interceptorLog(output)).contains(" WARN ",
+                "constraint \"uq_email\" Detail: Key (email)=(ana@example.com) already exists.").doesNotContain(" ERROR ");
+        // An ordinary outcome: no stack trace.
+        assertThat(output).doesNotContain("\tat " + CommitFailureEndToEndTest.class.getName());
     }
 
     @Test
@@ -122,6 +127,7 @@ class CommitFailureEndToEndTest {
         assertThat(response.getContentAsString()).isEmpty();
         assertThat(response.getHeaderNames()).doesNotContain("Location", "X-Order-Id", "X-From-Resolver");
         assertThat(interceptorLog(output)).contains(" ERROR ");
+        assertThat(output.getAll().split("Caused by: " + Pattern.quote(cause.getName()), -1)).as("cause logged once").hasSize(2);
     }
 
     private void assertExecutesAgain(String key) throws Exception {
@@ -237,7 +243,14 @@ class CommitFailureEndToEndTest {
         }
     }
 
-    static class ConflictException extends RuntimeException { }
+    /** Wraps a message such as Postgres gives: the constraint, then the row's values on a line of their own. */
+    static class ConflictException extends RuntimeException {
+
+        ConflictException() {
+            super("could not commit", new IllegalStateException("duplicate key value violates unique constraint \"uq_email\"\n"
+                    + "  Detail: Key (email)=(ana@example.com) already exists."));
+        }
+    }
 
     static class AlreadyExistsException extends RuntimeException { }
 

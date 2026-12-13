@@ -12,6 +12,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 class EffectiveKeyTest {
 
     @Test
+    void toStringLeavesOutThePrincipal() {
+        assertThat(new EffectiveKey("/orders", "POST", "ana@example.com", "abc")).hasToString("/orders POST key=abc");
+    }
+
+    @Test
     void sameFieldsProduceTheSameDigest() {
         EffectiveKey first = new EffectiveKey("/orders", "POST", "user-1", "abc");
         EffectiveKey second = new EffectiveKey("/orders", "POST", "user-1", "abc");

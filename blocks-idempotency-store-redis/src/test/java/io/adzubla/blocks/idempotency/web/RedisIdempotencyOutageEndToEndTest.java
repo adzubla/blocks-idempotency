@@ -5,9 +5,12 @@ import io.adzubla.blocks.idempotency.annotation.Idempotent;
 import io.adzubla.blocks.idempotency.store.StoreUnavailableException;
 import io.adzubla.blocks.idempotency.store.redis.RedisIdempotencyStore;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -48,6 +51,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK, classes = RedisIdempotencyOutageEndToEndTest.TestApplication.class)
 @AutoConfigureMockMvc
+@ExtendWith(OutputCaptureExtension.class)
 class RedisIdempotencyOutageEndToEndTest {
 
     @Container
@@ -69,7 +73,7 @@ class RedisIdempotencyOutageEndToEndTest {
     private AtomicInteger handlerInvocations;
 
     @Test
-    void aStoppedRedisFailsOpenOrClosedAsConfigured() throws Exception {
+    void aStoppedRedisFailsOpenOrClosedAsConfigured(CapturedOutput output) throws Exception {
         // Sanity check while Redis is still up: both endpoints work normally.
         mockMvc.perform(post("/orders-open")
                         .header(Idempotent.IDEMPOTENCY_KEY_HEADER, "sanity-open")
@@ -104,6 +108,13 @@ class RedisIdempotencyOutageEndToEndTest {
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(header().string("Idempotency-Reject-Reason", "store_unavailable"));
         assertThat(handlerInvocations.get()).isEqualTo(invocationsBeforeOutage + 1);
+
+        // One line per affected request, so a long outage doesn't bury everything else, and with the cause.
+        assertThat(output.getAll().lines().filter(line -> line.contains(" WARN ") && line.contains("i.a.b.i.")))
+                .satisfiesExactly(
+                        open -> assertThat(open).contains("store unavailable for /orders-open POST key=outage-open - failing open"),
+                        closed -> assertThat(closed).contains("store unavailable for /orders-closed POST key=outage-closed - failing closed"));
+        assertThat(output).contains("Caused by: org.springframework.dao");
     }
 
     @Configuration(proxyBeanMethods = false)

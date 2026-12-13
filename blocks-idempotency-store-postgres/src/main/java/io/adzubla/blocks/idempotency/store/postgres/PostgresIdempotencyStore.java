@@ -345,8 +345,8 @@ public class PostgresIdempotencyStore implements IdempotencyStore {
             // the handler's writes shared this transaction and are gone with
             // it - unlike a best-effort store, this is not "only the caching
             // was lost", so it must not be reported as StoreUnavailableException.
+            // Not logged here: the caller logs it, knowing what it answered.
             safeRollback(current.status());
-            log.warn("Postgres idempotency completion failed - the effect was rolled back: {}", key, e);
             throw new EffectRolledBackException("the transaction for " + key + " could not be committed", e);
         } finally {
             scope.remove();
@@ -391,7 +391,7 @@ public class PostgresIdempotencyStore implements IdempotencyStore {
      * transaction start, or commit/rollback) into {@link StoreUnavailableException};
      * anything else (a real bug - a Lua-script-equivalent mistake, a
      * constraint violation) passes through unchanged so it isn't masked as an
-     * outage.
+     * outage. Not logged here: the engine logs it, with this cause.
      */
     private static RuntimeException asStoreUnavailableIfConnectionFailure(RuntimeException e) {
         boolean connectionFailure = e instanceof DataAccessResourceFailureException
@@ -399,7 +399,6 @@ public class PostgresIdempotencyStore implements IdempotencyStore {
                 || e instanceof CannotCreateTransactionException
                 || e instanceof TransactionSystemException;
         if (connectionFailure) {
-            log.warn("Postgres idempotency store unavailable", e);
             return new StoreUnavailableException("Postgres is unavailable", e);
         }
         return e;
