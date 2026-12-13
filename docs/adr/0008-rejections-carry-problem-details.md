@@ -1,6 +1,6 @@
 # 0008 — Rejections carry their own RFC 9457 response
 
-Status: accepted (2026-12-02)
+Status: accepted (2026-12-02), amended 2026-12-13 (how an application changes the `type`)
 
 ## Context
 
@@ -72,5 +72,14 @@ second mode would bring the advice-order dependence back (see below).
   request's locale (the interceptor runs inside the `DispatcherServlet`, which
   has already set it); an application `MessageSource` overrides them when the
   response is written.
-- The `type` URI is fixed. An application that wants resolvable types (e.g.
-  `https://api.example.com/problems/...`) sets them in its own advice.
+- The library always sets a `type` of `urn:problem-type:idempotency-<reason>` and
+  has no setting for it. An application that wants resolvable types (e.g.
+  `https://api.example.com/problems/...`) has three ways (amended 2026-12-13; this
+  used to name only the last):
+  - An error handler that maps the `urn:problem-type:` prefix to a base URI of its
+    own. `blocks-error-handler` does, with `blocks.error.problem-type.base-uri`. It
+    relies on this prefix, so the prefix must not change.
+  - Spring's message code `problemDetail.type.<exception class>` in the
+    application's `MessageSource`. It is per class, so the three reasons of
+    `IdempotencyConflictException` share one `type`.
+  - Its own advice.

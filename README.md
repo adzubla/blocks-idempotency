@@ -650,6 +650,13 @@ error.idempotency-collision.title=Key already used
 error.idempotency-key-required.detail=Send an Idempotency-Key header.
 ```
 
+`type` can be changed there too, with Spring's own key, one per exception class.
+`IdempotencyConflictException` covers three codes, which then share one `type`:
+
+```properties
+problemDetail.type.io.adzubla.blocks.idempotency.web.IdempotencyCollisionException=https://api.example.com/problems/idempotency-collision
+```
+
 **With an error-handling library.** The exceptions are Spring
 `ErrorResponseException`s, so an error handler built on Spring's
 `ResponseEntityExceptionHandler` (such as `blocks-error-handler`, or Spring
@@ -657,6 +664,14 @@ Boot's `spring.mvc.problemdetails.enabled`) answers them with the same
 status, headers and body, even when its advice runs before the library's. An
 error handler that sets its own `code` on every `ErrorResponseException` would
 replace `IDEMPOTENCY_*`; `blocks-error-handler` keeps it.
+
+With `blocks-error-handler`, two of its settings also affect this library:
+
+- `blocks.error.problem-type.base-uri` applies to the `type` of these errors as
+  well, so you don't need the keys above.
+- `blocks.error.trace.header.name` renames `X-Trace-Id`. Put the new name in
+  `idempotency.replay.header-denylist` ([9.1](#91-global-settings)), or a replay can
+  carry the original request's trace ID.
 
 **Overriding error responses.** Because these are ordinary exceptions, your
 own `@ControllerAdvice` can override any single one of them — declare an
@@ -1345,7 +1360,7 @@ annotation always wins.
 | `idempotency.max-request-body-size` | `1MB` | HTTP | A request body over this size is rejected with `413 request_too_large` while buffering. |
 | `idempotency.key.max-length` | `255` | all | Longest accepted raw key. A longer key, or one outside the fixed charset `[A-Za-z0-9_.:-]`, is rejected (`400 key_invalid` / dead-lettered). |
 | `idempotency.scope.principal-enabled` | `true` | HTTP | Include the authenticated principal in the effective key. |
-| `idempotency.replay.header-denylist` | `Date,Set-Cookie,traceparent,tracestate,X-Trace-Id` | HTTP | Headers not reproduced on a replay. Also applied to records stored before the list changed. `Set-Cookie` is never replayed, even if you remove it from this list. |
+| `idempotency.replay.header-denylist` | `Date,Set-Cookie,traceparent,tracestate,X-Trace-Id` | HTTP | Headers not reproduced on a replay. Also applied to records stored before the list changed. Setting it replaces the default list, so repeat the entries you want to keep. `Set-Cookie` is never replayed, even if you remove it from this list. |
 | `idempotency.metrics.enabled` | `true` | all | Record the `idempotency.outcomes` counter ([10](#10-observability)). Needs a `MeterRegistry` bean. |
 
 ### 9.2. Store and transport settings
